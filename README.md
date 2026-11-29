@@ -18,13 +18,53 @@ Built using [PS2Recomp](https://github.com/ran-j/PS2Recomp) and continuing
 the original port developed by
 [BeyondNeteros](https://github.com/BeyondNeteros/xenosaga-recomp-FREE-TO-USE).
 
-> **Active development:** Tested early-game areas are playable, but a
-> complete playthrough has not yet been validated.
+**Status.** Tested early-game areas are playable. A full playthrough
+and a clean-system installation with the standard Windows launcher still
+need validation.
 
-[Installation](#getting-started) ·
+[Getting Started](#getting-started) ·
+[Screenshots](#screenshots) ·
 [Features](#features) ·
+[Performance](#performance) ·
 [Roadmap](#roadmap) ·
 [Documentation](#documentation)
+
+## Getting Started
+
+### Requirements
+
+- Your own copy of Xenosaga Episode I (USA, `SLUS-20469`) in ISO format
+- Windows 10 or 11 (64-bit)
+- AVX2-capable processor
+- Approximately 10 GB of available storage
+- For the OpenGL renderer, an OpenGL 4.5-compatible GPU with fragment shader interlock
+
+A CPU renderer is available for systems without compatible graphics hardware.
+
+### Installation
+
+1. Download and extract the repository.
+2. Open [`Xenosaga Launcher.bat`](Xenosaga%20Launcher.bat).
+3. Select **Choose disc image...** and open your game ISO.
+4. Select **Install build tools**.
+5. Select **Build the game**. The launcher compiles the game locally from your disc image.
+6. Once the build finishes, select **PLAY**.
+
+For better performance, play through some gameplay areas and battles,
+close the game, then select **Optimize**. This builds faster versions of
+VU1 routines recorded during play. You can repeat it as you explore new areas.
+
+If the Windows build tools fail to install, see the
+[alternative WSL2 build guide](docs/BUILD_WSL.md).
+
+### Optional Vulkan renderer
+
+The experimental Vulkan renderer uses paraLLEl-GS and supports up to 2×
+internal resolution with additional antialiasing modes. The standard launcher
+build includes OpenGL and CPU renderers. Build Vulkan separately through
+the WSL2 workflow. Gameplay validation covers
+one Windows 11 system with an NVIDIA RTX 4090. See the
+[Vulkan renderer guide](docs/VULKAN.md).
 
 ## Screenshots
 
@@ -43,10 +83,10 @@ the original port developed by
 
 ## Features
 
-- Native Windows x64 execution
-- Higher-resolution rendering
-- GPU-accelerated OpenGL and experimental Vulkan rendering
-- Improved gameplay and cutscene performance
+- Native Windows x64 execution with integrated VU1 performance improvements
+- Higher-resolution rendering with OpenGL and an experimental Vulkan option
+- Restored Woglinde EXIT and EVS indicators after a runtime fix
+- Improved character shadows in tested Vulkan scenes, where the vertical streaking seen with OpenGL did not appear
 - Fullscreen and experimental widescreen support
 - Keyboard and controller support
 - Optional battle fast-forward and gameplay settings
@@ -54,69 +94,34 @@ the original port developed by
 
 ## Performance
 
-Recent runtime improvements have brought tested gameplay areas close to
-full-speed execution, even at increased rendering resolutions.
+[PR #48](https://github.com/gwencrow/xenosaga-recomp/pull/48) integrated
+faster native VU1 execution for graphics routines. The standard launcher’s
+**Optimize** option builds plain native VU1 blocks. Experimental register-local
+regions require a separate local generation step and explicit activation
+with `PS2X_VU1_REGIONS=1`. See the
+[VU1 region guide](docs/VU1_REGIONS.md).
 
-| Tested scenario | Earlier build | Recent experimental build |
+### Latest recorded Windows trials
+
+| Tested window | Integrated experimental region build | Previous experimental region build |
 |---|---:|---:|
-| Demanding gameplay | 18.2 FPS | **30.0 FPS** |
-| Demanding in-engine cutscene | 17.1 FPS | **28.7 FPS** |
+| S1 gameplay (30 FPS cap) | 30.0 FPS | 30.0 FPS |
+| S2 Woglinde cutscene | 28.5–28.8 FPS | 27.0–27.3 FPS |
 
-Tested on Windows 11 with an Intel Core i9-13900K and NVIDIA RTX 4090,
-using Vulkan at 2x internal resolution with X16 AA and audio enabled.
+Two runs per build for each route, using matched game progress on an
+Intel Core i9-13900K and NVIDIA RTX 4090 with Windows 11, Vulkan at
+1024×896 with X16 antialiasing, eight graphics workers and audio enabled.
+The cutscene remained below 30 FPS. Sustained 30 FPS across the game
+remains unverified.
 
-These results are from specific recorded gameplay routes using an
-experimental optimized build, not the standard launcher installation.
-Performance varies by scene and hardware.
+### Earlier comparisons
 
-[Performance details](docs/VU1_PERFORMANCE.md) ·
-[Experimental optimizations](docs/VU1_REGIONS.md) ·
-[Recent development milestone](https://github.com/gwencrow/xenosaga-recomp/pull/48)
-
-## Getting Started
-
-### Requirements
-
-- Your own copy of Xenosaga Episode I (USA, `SLUS-20469`) in ISO format
-- Windows 10 or 11 (64-bit)
-- AVX2-capable processor
-- Approximately 10 GB of available storage
-- OpenGL 4.5-compatible GPU with fragment shader interlock
-
-A CPU renderer is available for systems without compatible graphics hardware.
-
-### Installation
-
-1. Download the repository.
-2. Open `Xenosaga Launcher.bat`.
-3. Select your game ISO.
-4. Install the required build tools.
-5. Select **Build the game**.
-6. Once the build finishes, select **PLAY**.
-
-The game is compiled locally using your own disc image.
-Build times depend on your hardware.
-
-For improved performance, play through some gameplay areas and battles,
-close the game, then select **Optimize** in the launcher. You can repeat
-this process as you explore new areas.
-
-The standard launcher installation has not yet been fully validated
-on a clean system.
-
-If the standard Windows build tools fail to install, see the
-[alternative WSL2 build guide](docs/BUILD_WSL.md).
-
-### Experimental Vulkan Renderer
-
-The optional Vulkan renderer provides improved visual accuracy in
-certain tested scenes and supports higher-resolution rendering.
-
-It is currently validated on an NVIDIA RTX 4090 and is not yet included
-in the standard launcher build. Other GPUs and drivers remain untested.
-
-See the [Vulkan renderer guide](docs/VULKAN.md) for installation,
-compatibility and configuration details.
+The previous documentation reported 18.2 to 30.0 FPS in demanding
+gameplay and 17.1 to 28.7 FPS in a Woglinde cutscene, comparing an
+earlier development build with an experimental build. Those recorded
+windows used the hardware and Vulkan settings above. For the separate
+OpenGL interpreter-to-native-block comparisons, see the
+[native VU1 validation guide](docs/VU1_PERFORMANCE.md).
 
 ## Controls
 
@@ -147,9 +152,10 @@ Graphics, audio and gameplay settings can be configured through
 
 ## Known Issues
 
-- Audio synchronization and frame-pacing issues during cutscenes.
-- Occasional performance drops in demanding scenes.
-- Some texture, shadow and other graphical abnormalities.
+- Cutscene audio can drift out of sync, and frame delivery can be uneven even at the 30 FPS cap.
+- Demanding scenes can fall below 30 FPS.
+- Both tested Vulkan region builds showed a small line beside the title menu and overflow
+  and flicker on Woglinde holographic terminals.
 - Experimental widescreen with incomplete HUD and menu scaling.
 - Limited hardware and full-game compatibility testing.
 
@@ -163,9 +169,12 @@ original game's identity while taking advantage of modern hardware.
 
 ### Core Development
 
+Audio synchronization, runtime timing and frame pacing are the next
+major runtime priorities.
+
 - [x] Major native runtime performance improvements
 - [x] Experimental Vulkan renderer
-- [ ] [Improved audio synchronization and frame pacing](https://github.com/gwencrow/xenosaga-recomp/issues/5)
+- [ ] [Audio synchronization, runtime timing and frame pacing](https://github.com/gwencrow/xenosaga-recomp/issues/5)
 - [ ] [Stable 30 FPS throughout the game](https://github.com/gwencrow/xenosaga-recomp/issues/6)
 - [ ] [Further graphics performance improvements](https://github.com/gwencrow/xenosaga-recomp/issues/7)
 - [ ] Graphics accuracy improvements
@@ -182,6 +191,7 @@ original game's identity while taking advantage of modern hardware.
 
 - [ ] [Improved installation experience](https://github.com/gwencrow/xenosaga-recomp/issues/8)
 - [ ] [Vulkan support in the standard launcher](https://github.com/gwencrow/xenosaga-recomp/issues/42)
+- [ ] RecompLauncher integration (planned)
 - [ ] [Broader GPU and driver compatibility](https://github.com/gwencrow/xenosaga-recomp/issues/43)
 
 ## Documentation
