@@ -41,7 +41,9 @@ The goal is to make Xenosaga Episode I playable on modern PCs with good performa
 | Boot and disc access | Working |
 | Menus and cinematics | Working |
 | Exploration and battles | Tested in early-game areas |
-| Audio | Working, with synchronization issues |
+| Native VU1 optimization | Integrated; advanced regions experimental and opt-in |
+| Performance | Major improvements in tested gameplay and cutscenes |
+| Audio | Working, with synchronization and frame-pacing improvements planned |
 | Keyboard and controller | Supported |
 | GPU rendering (OpenGL) | Supported |
 | Vulkan rendering (paraLLEl-GS) | Experimental; preferred on the validated Windows/NVIDIA system |
@@ -49,9 +51,57 @@ The goal is to make Xenosaga Episode I playable on modern PCs with good performa
 | Widescreen | Experimental |
 | Full-game compatibility | Untested |
 
+## Performance Progress
+
+Recent native runtime and VU1 compiler optimizations have substantially
+improved performance in demanding gameplay areas and in-engine cinematics.
+
+The cumulative implementation was integrated into the project through
+[PR #48](https://github.com/gwencrow/xenosaga-recomp/pull/48).
+
+### Native Windows benchmarks
+
+| Tested scenario | Earlier development build | Latest experimental implementation | Improvement |
+|---|---:|---:|---:|
+| Demanding gameplay | 18.2 FPS | 30.0 FPS | ~65% |
+| Demanding Woglinde cutscene | 17.1 FPS | 28.7 FPS | ~67% |
+
+Test configuration:
+
+- Windows 11
+- Intel Core i9-13900K
+- NVIDIA GeForce RTX 4090
+- Vulkan paraLLEl-GS
+- Genuine 2x internal resolution (1024x896)
+- Effective X16 AA
+- Eight GS workers
+- Audio enabled
+
+Results are matched guest-progress estimates from recorded gameplay routes,
+rather than whole-game averages.
+
+Separately, across 50 Linux VU1 replay captures, the integrated experimental
+region implementation reduces VU1 execution time by approximately 63%
+compared with the previous production runtime. This is a subsystem benchmark,
+not a whole-game FPS measurement.
+
+The advanced VU1 region implementation remains experimental and requires
+locally generated native code and explicit activation. These results do not
+represent the standard launcher installation.
+
+Sustained 30 FPS throughout the game and full-game compatibility have not
+yet been established.
+
+See [VU1 Performance and Validation](docs/VU1_PERFORMANCE.md) and
+[VU1 Regions and Flag Equivalence](docs/VU1_REGIONS.md) for technical details.
+
+The next major development focus is audio synchronization, runtime timing
+and frame pacing.
+
 ## Features
 
 - Native Windows x64 execution
+- Optimized native VU1 execution with experimental register-local regions
 - GPU-accelerated OpenGL rendering
 - Experimental Vulkan renderer based on [paraLLEl-GS](https://github.com/Arntzen-Software/parallel-gs), with native resolution (X1), genuine 2x per-axis internal rasterization (X4), and additional X8/X16 sampling modes
 - Adjustable internal resolution
@@ -82,8 +132,10 @@ Compared with OpenGL in the tested scenes, it avoids the vertical shadow streaki
 - It is built only when the paraLLEl-GS sources are supplied (see the
   [WSL2 build guide](docs/BUILD_WSL.md#optional-vulkan-renderer)). The launcher build does not include it yet.
 - Other GPUs, including AMD and Intel, and other drivers are untested.
-- Frame rates still drop below 30 FPS in demanding areas and in-engine cutscenes.
-  Sustained 30 FPS gameplay remains an outstanding development goal.
+- Recent runtime optimizations have brought the tested demanding gameplay route
+  to the 30 FPS limit. Some in-engine cutscenes and scene transitions still
+  exhibit performance drops. Sustained 30 FPS throughout the game remains
+  an outstanding development goal.
 - If Vulkan cannot start, the game exits with a message by default instead of switching renderers.
 
 Select it with `renderer = vulkan` in `settings.ini`. See the [Vulkan renderer guide](docs/VULKAN.md) for
@@ -141,8 +193,17 @@ Graphics, audio, and gameplay options can be configured through `settings.ini` n
 
 ## Known Issues
 
-- Low frame rates in demanding areas and cutscenes, for example around the central terminals on the Woglinde.
-- Audio desynchronization during in-engine cutscenes.
+- Occasional performance drops in demanding areas and cutscenes
+  ([#6](https://github.com/gwencrow/xenosaga-recomp/issues/6),
+  [#7](https://github.com/gwencrow/xenosaga-recomp/issues/7)).
+- Audio desynchronization and inconsistent frame pacing during in-engine
+  cutscenes ([#5](https://github.com/gwencrow/xenosaga-recomp/issues/5)).
+- Minor vertical line beside the title screen menu
+  ([#49](https://github.com/gwencrow/xenosaga-recomp/issues/49)).
+- Holographic terminal content stretching
+  ([#50](https://github.com/gwencrow/xenosaga-recomp/issues/50))
+  and intermittent flickering
+  ([#51](https://github.com/gwencrow/xenosaga-recomp/issues/51)).
 - Occasional texture, shadow, and geometry artifacts. The OpenGL renderer shows vertical shadow streaking.
   The Vulkan renderer did not show it in the tested scenes.
 - The Vulkan renderer is validated only on one Windows/NVIDIA system.
@@ -156,13 +217,15 @@ Graphics, audio, and gameplay options can be configured through `settings.ini` n
 
 ### Core Development
 
-- [ ] Stable 30 FPS gameplay
-- [ ] Further native VU1 optimization ([#6](https://github.com/gwencrow/xenosaga-recomp/issues/6))
+- [x] Integrate accelerated native VU1 execution ([#48](https://github.com/gwencrow/xenosaga-recomp/pull/48))
+- [x] Implement experimental register-local VU1 regions
+- [ ] Stable 30 FPS gameplay throughout the game
+- [ ] Address remaining runtime performance bottlenecks ([#6](https://github.com/gwencrow/xenosaga-recomp/issues/6))
 - [ ] GS rendering optimization ([#7](https://github.com/gwencrow/xenosaga-recomp/issues/7))
 - [x] Evaluate an optional Vulkan graphics backend using paraLLEl-GS ([#23](https://github.com/gwencrow/xenosaga-recomp/issues/23))
 - [ ] Integrate the Vulkan renderer into the Windows launcher ([#42](https://github.com/gwencrow/xenosaga-recomp/issues/42))
 - [ ] Graphics accuracy improvements
-- [ ] Audio synchronization fixes ([#5](https://github.com/gwencrow/xenosaga-recomp/issues/5))
+- [ ] Audio synchronization, runtime timing and frame-pacing improvements ([#5](https://github.com/gwencrow/xenosaga-recomp/issues/5))
 - [ ] Full-game compatibility testing ([#16](https://github.com/gwencrow/xenosaga-recomp/issues/16))
 
 ### Planned Enhancements
@@ -224,6 +287,7 @@ Do not upload game files, generated game code, memory dumps, or other proprietar
 
 - [BeyondNeteros](https://github.com/BeyondNeteros): Original port development
 - [OpokXeno and contributors](https://github.com/OpokXeno/xsg-i-decomp): Xenosaga Episode I decompilation, technical documentation, and reverse-engineering research.
+- [Xenosaga Episode I Linux port](https://github.com/xenosagaport/xenosaga-ep1-port): Architectural reference for native VU1 execution research. No source code from this port was incorporated during the performance integration.
 - [PS2Recomp](https://github.com/ran-j/PS2Recomp): Recompilation framework
 - [paraLLEl-GS](https://github.com/Arntzen-Software/parallel-gs) and [Granite](https://github.com/Themaister/Granite): Vulkan GS renderer (optional)
 - [FFmpeg](https://ffmpeg.org/): Multimedia decoding
