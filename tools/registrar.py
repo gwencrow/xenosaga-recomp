@@ -65,8 +65,9 @@ def require_export(exe, entry, exports):
                          "run assemble.py and rebuild ps2EntryRunner before staging")
 
 
-def verify_pe(exe, elf, objdump="objdump"):
-    listing = subprocess.check_output([objdump, "-p", str(exe)], text=True, stderr=subprocess.STDOUT)
+def verify_pe(exe, elf, objdump="objdump", env=None):
+    listing = subprocess.check_output([objdump, "-p", str(exe)], text=True, errors="replace",
+                                      stderr=subprocess.STDOUT, env=env)
     # Recent GNU objdump adds an ordinal-base and hint column.
     exports = re.findall(
         r"^[ \t]*\[[ \t]*\d+\][ \t]+(?:\+base\[[ \t]*\d+\][ \t]+[0-9a-fA-F]+[ \t]+)?"

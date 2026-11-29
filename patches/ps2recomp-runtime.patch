@@ -2441,19 +2441,76 @@ index 509fd07..16775c0 100644
  
  }
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index 589d768..32c0cf7 100644
+index 589d768..f9faa12 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
-@@ -253,7 +253,7 @@ option(PS2X_ENABLE_FFMPEG "Enable FFmpeg-backed MPEG video decoding" ${PS2X_ENAB
+@@ -82,6 +82,11 @@ else()
+         GIT_PROGRESS TRUE
+     )
+     FetchContent_MakeAvailable(raylib)
++    set(PS2X_RAYLIB_TARGET raylib)
++    if(MINGW)
++        include(cmake/MinGWRaylib.cmake)
++        set(PS2X_RAYLIB_TARGET ps2x_raylib)
++    endif()
+ 
+     if(PS2X_ENABLE_DEBUG_UI AND NOT PS2X_IS_ANDROID)
+         FetchContent_Declare(
+@@ -125,7 +130,7 @@ else()
+             "${PS2X_RLIMGUI_SOURCE_DIR}/rlImGui.cpp"
+         )
+         target_include_directories(rlImGui PUBLIC "${PS2X_RLIMGUI_SOURCE_DIR}")
+-        target_link_libraries(rlImGui PUBLIC raylib imgui)
++        target_link_libraries(rlImGui PUBLIC ${PS2X_RAYLIB_TARGET} imgui)
+     endif()
+ endif()
+ 
+@@ -235,7 +240,7 @@ if(PS2X_IS_VITA)
+         pthread
+     )
+ else()
+-    target_link_libraries(ps2_host_backend INTERFACE raylib)
++    target_link_libraries(ps2_host_backend INTERFACE ${PS2X_RAYLIB_TARGET})
+ 
+     if(PS2X_IS_ANDROID)
+         target_link_libraries(ps2_host_backend INTERFACE log android)
+@@ -250,10 +255,14 @@ endif()
+ 
+ option(PS2X_ENABLE_FFMPEG "Enable FFmpeg-backed MPEG video decoding" ${PS2X_ENABLE_FFMPEG_DEFAULT})
+ 
++set(PS2X_FFMPEG_PREFIX "" CACHE PATH "Explicit MinGW FFmpeg 7.1 shared prefix")
++
  if(NOT PS2X_ENABLE_FFMPEG)
      message(STATUS "FFmpeg disabled; MPEG video decode falls back to stub frames")
      add_library(ffmpeg INTERFACE)
 -elseif(WIN32)
++elseif(PS2X_FFMPEG_PREFIX)
++    include(cmake/PortableFFmpeg.cmake)
 +elseif(WIN32 AND NOT PS2X_FFMPEG_USE_PKGCONFIG)
      include(ExternalProject)
  
      set(FFMPEG_PREBUILT_TAG "n7.1-241205")
-@@ -383,6 +383,7 @@ add_library(ps2_runtime STATIC
+@@ -353,7 +362,7 @@ else()
+ endif()
+ 
+ function(ps2x_stage_ffmpeg_runtime_dlls target_name)
+-    if(NOT WIN32)
++    if(NOT WIN32 OR NOT TARGET ffmpeg_external)
+         return()
+     endif()
+ 
+@@ -361,9 +370,7 @@ function(ps2x_stage_ffmpeg_runtime_dlls target_name)
+         return()
+     endif()
+ 
+-    if(TARGET ffmpeg_external)
+-        add_dependencies(${target_name} ffmpeg_external)
+-    endif()
++    add_dependencies(${target_name} ffmpeg_external)
+ 
+     add_custom_command(
+         TARGET ${target_name} POST_BUILD
+@@ -383,6 +390,7 @@ add_library(ps2_runtime STATIC
      src/lib/gs/ps2_gs_memory.cpp
      src/lib/gs/gs_frontend.cpp
      src/lib/gs/gs_cpu_backend.cpp
@@ -2461,7 +2518,7 @@ index 589d768..32c0cf7 100644
      src/lib/ps2_iop_host.cpp
      src/lib/ps2_memory.cpp
      src/lib/ps2_pad.cpp
-@@ -393,6 +394,7 @@ add_library(ps2_runtime STATIC
+@@ -393,6 +401,7 @@ add_library(ps2_runtime STATIC
      src/lib/vu/ps2_vu1_core.cpp
      src/lib/vu/ps2_vu1_upper.cpp
      src/lib/vu/ps2_vu1_lower.cpp
@@ -2469,7 +2526,7 @@ index 589d768..32c0cf7 100644
      src/lib/games_database.cpp
  )
  
-@@ -441,6 +443,14 @@ file(GLOB RUNNER_SRC_FILES CONFIGURE_DEPENDS
+@@ -441,6 +450,14 @@ file(GLOB RUNNER_SRC_FILES CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/*.cpp"
  )
  
@@ -2484,7 +2541,7 @@ index 589d768..32c0cf7 100644
  set(RUNNER_MAIN_CPP "${CMAKE_CURRENT_SOURCE_DIR}/src/runner/main.cpp")
  set(ROOT_MAIN_CPP "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
  
-@@ -462,6 +472,15 @@ else()
+@@ -462,6 +479,15 @@ else()
      )
  endif()
  
@@ -2500,7 +2557,7 @@ index 589d768..32c0cf7 100644
  if(PS2X_ENABLE_RUNNER_UNITY_BUILD)
      set_target_properties(ps2EntryRunner PROPERTIES
          UNITY_BUILD ON
-@@ -506,7 +525,29 @@ target_include_directories(ps2_runtime PUBLIC
+@@ -506,7 +532,35 @@ target_include_directories(ps2_runtime PUBLIC
      ${CMAKE_CURRENT_SOURCE_DIR}/src/lib/Kernel
  )
  
@@ -2515,7 +2572,8 @@ index 589d768..32c0cf7 100644
 +target_sources(ps2_runtime PRIVATE src/lib/gs/gs_pgs_device.cpp src/lib/gs/gs_capture.cpp)
 +if(PS2X_ENABLE_PGS)
 +    if(NOT EXISTS "${PS2X_PGS_SOURCE_DIR}/CMakeLists.txt" OR
-+       NOT EXISTS "${PS2X_PGS_SOURCE_DIR}/Granite/third_party/volk/volk.c")
++       NOT EXISTS "${PS2X_PGS_SOURCE_DIR}/Granite/third_party/volk/volk.c" OR
++       NOT EXISTS "${PS2X_PGS_SOURCE_DIR}/Granite/third_party/khronos/vulkan-headers/include/vulkan/vulkan_core.h")
 +        message(FATAL_ERROR "PS2X_ENABLE_PGS needs PS2X_PGS_SOURCE_DIR pointing at a paraLLEl-GS checkout")
 +    endif()
 +    set(PARALLEL_GS_STANDALONE ON CACHE BOOL "" FORCE)
@@ -2523,6 +2581,11 @@ index 589d768..32c0cf7 100644
 +    set(GRANITE_RENDERDOC_CAPTURE OFF CACHE BOOL "" FORCE)
 +    set(GRANITE_VULKAN_DXGI_INTEROP OFF CACHE BOOL "" FORCE)
 +    add_subdirectory("${PS2X_PGS_SOURCE_DIR}" parallel-gs-build EXCLUDE_FROM_ALL)
++    # Granite's processor detection can be empty or AMD64 when targeting
++    # Windows. Its x86 SIMD implementation requires __SSE3__ with GCC.
++    if(MINGW AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
++        target_compile_options(granite-math PRIVATE -msse3)
++    endif()
 +    set_source_files_properties(src/lib/gs/gs_pgs_device.cpp PROPERTIES COMPILE_DEFINITIONS PS2X_HAS_PGS=1)
 +    target_link_libraries(ps2_runtime PUBLIC parallel-gs granite-application-global-init)
 +    target_compile_definitions(ps2_runtime PUBLIC PS2X_ENABLE_PGS=1)
@@ -2531,44 +2594,40 @@ index 589d768..32c0cf7 100644
  target_link_libraries(ps2EntryRunner
      PRIVATE
      ps2_runtime
-@@ -577,6 +618,27 @@ if(MSVC)
+@@ -577,6 +631,23 @@ if(MSVC)
      target_link_options(ps2EntryRunner PRIVATE "/FORCE:MULTIPLE")
  endif()
  
-+# MinGW has no /FORCE:MULTIPLE. raylib's CloseWindow/ShowCursor clash with the
-+# user32 functions of the same name, so rename raylib's definitions and the
-+# callers that mean raylib's. GLFW reaches user32 through __imp_ pointers and
-+# is unaffected.
++# Retarget the raylib calls when these archives are produced, before any
++# executable links against them. WinAPI imports use __imp_ names.
 +if(MINGW)
-+    find_program(PS2X_OBJCOPY NAMES ${CMAKE_OBJCOPY} x86_64-w64-mingw32-objcopy objcopy REQUIRED)
-+    add_custom_command(TARGET ps2EntryRunner PRE_LINK
-+        COMMAND ${PS2X_OBJCOPY}
-+            --redefine-sym CloseWindow=rlCloseWindow
-+            --redefine-sym ShowCursor=rlShowCursor
-+            $<TARGET_FILE:raylib>
-+        COMMAND ${PS2X_OBJCOPY}
-+            --redefine-sym ShowCursor=rlShowCursor
-+            $<TARGET_FILE:rlImGui>
-+        COMMAND ${PS2X_OBJCOPY}
-+            --redefine-sym CloseWindow=rlCloseWindow
-+            $<TARGET_FILE:ps2_runtime>
-+        COMMENT "Renaming raylib CloseWindow/ShowCursor to avoid user32 clashes"
-+        VERBATIM)
++    set(_ps2x_raylib_callers ps2_runtime)
++    if(TARGET rlImGui)
++        list(APPEND _ps2x_raylib_callers rlImGui)
++    endif()
++    foreach(_caller IN LISTS _ps2x_raylib_callers)
++        add_custom_command(TARGET ${_caller} POST_BUILD
++            COMMAND "${CMAKE_OBJCOPY}"
++                --redefine-sym CloseWindow=rlCloseWindow
++                --redefine-sym ShowCursor=rlShowCursor
++                "$<TARGET_FILE:${_caller}>"
++            VERBATIM)
++    endforeach()
 +endif()
 +
  # Vita: Work around for GCC 10's LTO plugin
  if(PS2X_IS_VITA)
      target_link_options(ps2EntryRunner PRIVATE "-Wl,--allow-multiple-definition")
-@@ -597,7 +659,7 @@ install(TARGETS ps2_runtime ps2EntryRunner
+@@ -597,7 +668,7 @@ install(TARGETS ps2_runtime ps2EntryRunner
      ARCHIVE DESTINATION lib
  )
  
 -if(WIN32 AND PS2X_ENABLE_FFMPEG)
-+if(WIN32 AND PS2X_ENABLE_FFMPEG AND NOT PS2X_FFMPEG_USE_PKGCONFIG)
++if(TARGET ffmpeg_external)
      install(DIRECTORY "${FFMPEG_BIN_DIR}/"
          DESTINATION bin
          FILES_MATCHING
-@@ -608,3 +670,62 @@ endif()
+@@ -608,3 +679,62 @@ endif()
  install(DIRECTORY include/
      DESTINATION include
  )
@@ -2631,19 +2690,120 @@ index 589d768..32c0cf7 100644
 +                     "-fprofile-use;-fprofile-partial-training;-fprofile-correction;-Wno-missing-profile;-Wno-coverage-mismatch")
 +    endif()
 +endif()
+diff --git a/ps2xRuntime/cmake/MinGWRaylib.cmake b/ps2xRuntime/cmake/MinGWRaylib.cmake
+new file mode 100644
+index 0000000..2cd3c47
+--- /dev/null
++++ b/ps2xRuntime/cmake/MinGWRaylib.cmake
+@@ -0,0 +1,27 @@
++# Preserve the upstream archive and prepare a single renamed copy. Every
++# runtime consumer waits on the same output, including renderer test targets.
++if(NOT CMAKE_OBJCOPY)
++    message(FATAL_ERROR "MinGW raylib needs CMAKE_OBJCOPY")
++endif()
++get_target_property(_raylib_type raylib TYPE)
++if(NOT _raylib_type STREQUAL "STATIC_LIBRARY")
++    message(FATAL_ERROR "MinGW runtime requires a static raylib target")
++endif()
++
++set(_renamed_raylib "${CMAKE_CURRENT_BINARY_DIR}/libps2x-raylib.a")
++add_custom_command(OUTPUT "${_renamed_raylib}"
++    COMMAND "${CMAKE_OBJCOPY}"
++        --redefine-sym CloseWindow=rlCloseWindow
++        --redefine-sym ShowCursor=rlShowCursor
++        "$<TARGET_FILE:raylib>" "${_renamed_raylib}"
++    DEPENDS raylib
++    VERBATIM)
++add_custom_target(ps2x_raylib_archive DEPENDS "${_renamed_raylib}")
++add_library(ps2x_raylib STATIC IMPORTED)
++get_property(_raylib_links TARGET raylib PROPERTY INTERFACE_LINK_LIBRARIES)
++set_target_properties(ps2x_raylib PROPERTIES
++    IMPORTED_LOCATION "${_renamed_raylib}"
++    INTERFACE_INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:raylib,INTERFACE_INCLUDE_DIRECTORIES>"
++    INTERFACE_COMPILE_DEFINITIONS "$<TARGET_PROPERTY:raylib,INTERFACE_COMPILE_DEFINITIONS>"
++    INTERFACE_LINK_LIBRARIES "${_raylib_links}")
++add_dependencies(ps2x_raylib ps2x_raylib_archive)
+diff --git a/ps2xRuntime/cmake/PortableFFmpeg.cmake b/ps2xRuntime/cmake/PortableFFmpeg.cmake
+new file mode 100644
+index 0000000..8a8285a
+--- /dev/null
++++ b/ps2xRuntime/cmake/PortableFFmpeg.cmake
+@@ -0,0 +1,29 @@
++# The reviewed MinGW shared prefix supplies exact import archives. Avoid
++# probing the host, consuming non-relocatable .pc files or downloading DLLs.
++if(NOT MINGW OR PS2X_FFMPEG_USE_PKGCONFIG)
++    message(FATAL_ERROR "PS2X_FFMPEG_PREFIX requires MinGW with PS2X_FFMPEG_USE_PKGCONFIG=OFF")
++endif()
++if(NOT IS_ABSOLUTE "${PS2X_FFMPEG_PREFIX}")
++    message(FATAL_ERROR "PS2X_FFMPEG_PREFIX must be an absolute directory")
++endif()
++
++add_library(ffmpeg INTERFACE)
++target_include_directories(ffmpeg SYSTEM INTERFACE "${PS2X_FFMPEG_PREFIX}/include")
++
++set(_ps2x_ffmpeg_headers avcodec avformat avutil swresample swscale)
++set(_ps2x_ffmpeg_majors 61 61 59 5 8)
++foreach(_component _major IN ZIP_LISTS _ps2x_ffmpeg_headers _ps2x_ffmpeg_majors)
++    set(_header "${PS2X_FFMPEG_PREFIX}/include/lib${_component}/${_component}.h")
++    set(_implib "${PS2X_FFMPEG_PREFIX}/lib/lib${_component}.dll.a")
++    set(_dll "${PS2X_FFMPEG_PREFIX}/bin/${_component}-${_major}.dll")
++    foreach(_required IN ITEMS "${_header}" "${_implib}" "${_dll}")
++        if(NOT EXISTS "${_required}" OR IS_DIRECTORY "${_required}")
++            message(FATAL_ERROR "Incomplete FFmpeg 7.1 prefix, missing file ${_required}")
++        endif()
++    endforeach()
++    add_library(ffmpeg_${_component} SHARED IMPORTED)
++    set_target_properties(ffmpeg_${_component} PROPERTIES
++        IMPORTED_IMPLIB "${_implib}"
++        IMPORTED_LOCATION "${_dll}")
++    target_link_libraries(ffmpeg INTERFACE ffmpeg_${_component})
++endforeach()
 diff --git a/ps2xRuntime/cmake/ReleaseMode.cmake b/ps2xRuntime/cmake/ReleaseMode.cmake
-index 92ef0d5..d24ec97 100644
+index 92ef0d5..44bb193 100644
 --- a/ps2xRuntime/cmake/ReleaseMode.cmake
 +++ b/ps2xRuntime/cmake/ReleaseMode.cmake
-@@ -34,7 +34,7 @@ function(EnableFastReleaseMode TargetName)
+@@ -1,6 +1,8 @@
+ include(CheckIPOSupported)
+ 
+-check_ipo_supported(RESULT IPO_SUPPORTED OUTPUT IPO_ERROR)
++if(NOT PS2X_DISABLE_IPO)
++    check_ipo_supported(RESULT IPO_SUPPORTED OUTPUT IPO_ERROR)
++endif()
+ 
+ function(EnableFastReleaseMode TargetName)
+     message("> Enabling optimization for: ${TargetName}")
+@@ -10,7 +12,7 @@ function(EnableFastReleaseMode TargetName)
+                 /O2 # speed
+                 /Ob2 # inline aggressively
+                 /Oi # intrinsics
+-                /GL # whole program opt
++                $<$<NOT:$<BOOL:${PS2X_DISABLE_IPO}>>:/GL> # whole program opt
+                 /Gy # function-level linking
+                 /Gw # global data in COMDAT
+                 /GF # string pooling
+@@ -26,7 +28,7 @@ function(EnableFastReleaseMode TargetName)
+         if(TARGET ${TargetName})
+             target_link_options(${TargetName} PRIVATE
+                 $<$<CONFIG:Release>:
+-                    /LTCG # link-time code generation
++                    $<$<NOT:$<BOOL:${PS2X_DISABLE_IPO}>>:/LTCG> # link-time code generation
+                     /OPT:REF # remove unreferenced
+                     /OPT:ICF # fold identical COMDATs
+                 >
+@@ -34,9 +36,9 @@ function(EnableFastReleaseMode TargetName)
          endif()
      endif()
  
 -    if(IPO_SUPPORTED)
 +    if(IPO_SUPPORTED AND NOT PS2X_DISABLE_IPO)
          set_property(TARGET ${TargetName} PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-     else()
-         message(WARNING "Interprocedural optimization not supported: ${ipo_error}")
+-    else()
+-        message(WARNING "Interprocedural optimization not supported: ${ipo_error}")
++    elseif(NOT PS2X_DISABLE_IPO)
++        message(WARNING "Interprocedural optimization not supported: ${IPO_ERROR}")
+     endif()
+ endfunction()
+\ No newline at end of file
 diff --git a/ps2xRuntime/cmake/verify_xenosaga_registrar.cmake b/ps2xRuntime/cmake/verify_xenosaga_registrar.cmake
 new file mode 100644
 index 0000000..3930249
@@ -21054,10 +21214,10 @@ index 0000000..658ccae
 +}
 diff --git a/ps2xTest/a03/gs_vk_runtime_tests.cpp b/ps2xTest/a03/gs_vk_runtime_tests.cpp
 new file mode 100644
-index 0000000..d6de660
+index 0000000..2b79345
 --- /dev/null
 +++ b/ps2xTest/a03/gs_vk_runtime_tests.cpp
-@@ -0,0 +1,550 @@
+@@ -0,0 +1,555 @@
 +// Runtime-integrated Vulkan GS tests. Everything goes through the real runtime GS class:
 +// GS::processGIFPacket(path, ...) -> async worker -> installed paraLLEl-GS device, with CSR in a
 +// PS2Memory::GSRegisters, local->host through GS::consumeLocalToHostBytes, VRAM checkpoints
@@ -21350,8 +21510,13 @@ index 0000000..d6de660
 +    if (g_validation)
 +    {
 +        // Evidence that the loader really inserts the layer (Release Granite does not log it).
++#ifdef _WIN32
++        _putenv_s("VK_LOADER_DEBUG", "layer");
++        _putenv_s("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation");
++#else
 +        setenv("VK_LOADER_DEBUG", "layer", 1);
 +        setenv("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation", 1);
++#endif
 +        // Canary: one deliberate invalid call in the same process configuration (no debug
 +        // messenger, Release Granite) must produce a validation message in this log.
 +        if (Vulkan::Context::init_loader(nullptr))

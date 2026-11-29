@@ -8,7 +8,7 @@ Browse the [issue tracker](https://github.com/gwencrow/xenosaga-recomp/issues). 
 
 ## Development setup
 
-You need your own USA copy of Xenosaga Episode I (`SLUS-20469`). The game is recompiled locally; it is not distributed with this project.
+You need your own legally obtained USA copy of Xenosaga Episode I (`SLUS-20469`). The game is recompiled locally; it is not distributed with this project.
 
 - [WSL2 build guide](docs/BUILD_WSL.md)
 - [Development guide](docs/DEVELOPMENT.md)
@@ -40,5 +40,7 @@ Include the build commit, OS, CPU, GPU, driver, renderer, resolution and steps t
 ## Licensing and private data
 
 Contribute only material you have the right to submit under the project's applicable license. Preserve original attribution and third-party notices. Do not commit or attach disc images, game assets, generated game code, game executables, saves, raw memory dumps or game-derived captures. Remove personal information, credentials and local paths from diagnostics before sharing them. See [LICENSE](LICENSE) and the README for the scope of GPLv3.
+
+All launcher integrations, release packages and automated build workflows must comply with the [distribution policy](docs/DISTRIBUTION.md).
 
 Please follow the [code of conduct](CODE_OF_CONDUCT.md).
