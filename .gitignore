@@ -75,3 +75,7 @@ xs_frames/
 /reports/
 /references/
 *.xvu1
+
+# Private VU1 region generator inputs (schedule dumps and successor traces hold game code)
+*.dump
+succ-*.txt

@@ -102,6 +102,11 @@ The launcher generates and compiles the game code locally. Build times depend on
 
 Automatic tuning is skipped when no training recording is available. For better performance, play through some gameplay areas and battles, close the game, then select **Optimize** in the launcher. This compiles native VU1 blocks collected locally during play. Repeat as you explore new areas.
 
+Developers can also build experimental register-local VU1 regions from private local recordings. A region
+build runs them only when `PS2X_VU1_REGIONS=1` is set. See [VU1 regions](docs/VU1_REGIONS.md). On the validated
+system, the measured region build raised the Woglinde cutscene window used for testing from about 27 to about
+28.7 FPS. Gameplay on the tested route stayed at the 30 FPS limit. This is not sustained 30 FPS.
+
 If the standard Windows build tools fail to install, see the alternative [WSL2 build guide](docs/BUILD_WSL.md).
 
 The standard Windows launcher installation has not yet been fully validated on a clean system.
@@ -200,6 +205,7 @@ The recompilation and decompilation projects are independent. Recovered game sou
 - [WSL2 Build Guide](docs/BUILD_WSL.md)
 - [Vulkan Renderer](docs/VULKAN.md)
 - [VU1 Performance and Validation](docs/VU1_PERFORMANCE.md)
+- [VU1 Regions and Flag Equivalence](docs/VU1_REGIONS.md)
 - [Changelog](CHANGELOG.md)
 
 ## Contributing

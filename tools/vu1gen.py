@@ -30,17 +30,37 @@ def read_logs(paths):
     for path in paths:
         data = Path(path).read_bytes()
         i = 0
-        while i + 20 <= len(data):
+        while i < len(data):
+            offset = i
+            if i + 20 > len(data):
+                raise SystemExit(f"{path}: truncated VBL header at {offset}")
             if data[i:i + 4] != b"VBL1":
-                raise SystemExit(f"{path}: bad record at {i}")
+                raise SystemExit(f"{path}: bad VBL magic at {offset}")
             key, start, count = struct.unpack_from("<QII", data, i + 4)
+            if not count or start + count > 0x4000 // 8:
+                raise SystemExit(f"{path}: invalid VBL pair range at {offset}")
             i += 20
+            if i + count * 9 > len(data):
+                raise SystemExit(f"{path}: truncated VBL pairs at {offset}")
             pairs = []
             for _ in range(count):
                 lower, upper, plain = struct.unpack_from("<IIB", data, i)
                 pairs.append((lower, upper, plain))
                 i += 9
-            blocks.setdefault(key, (start, pairs))
+
+            # Runtime hashes the start/count, then all instruction words, then
+            # all classification bytes. The VBL stores the bytes interleaved.
+            payload = (struct.pack("<II", start, count)
+                       + b"".join(struct.pack("<II", lo, up) for lo, up, _ in pairs)
+                       + bytes(plain for _, _, plain in pairs))
+            actual = 1469598103934665603
+            for byte in payload:
+                actual = ((actual ^ byte) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+            if actual != key:
+                raise SystemExit(f"{path}: VBL key mismatch at {offset}")
+            previous = blocks.setdefault(key, (start, pairs))
+            if previous != (start, pairs):
+                raise SystemExit(f"{path}: conflicting VBL key at {offset}")
     return blocks
 
 
@@ -68,27 +88,14 @@ def is_branch(lower, upper):
     return not (upper & 0x80000000) and 0x20 <= ((lower >> 25) & 0x7F) <= 0x2F
 
 
+def is_fsset(lower, upper):
+    # FSSET (lower opcode 0x15); not when the lower word is an I-bit immediate.
+    return not (upper & 0x80000000) and ((lower >> 25) & 0x7F) == 0x15
+
+
 def dead_flag_pairs(pairs):
-    """Plain pairs whose FMAC flag entry nobody can observe. For op i take the
-    next MAC/status writer j: if j is at least 4 pairs before the block's end
-    (its entry commits before the block ends) and no flag read sits in pairs
-    i+1 .. j+3 (a read in pair k sees entries ready by its cycle, and pair
-    k >= j+4 is at least 4 cycles after j), i's MAC/status is replaced before
-    anything can read it. Its sticky bits are folded into the next entry."""
-    n = len(pairs)
-    reads = [reads_flags(lo, up) for lo, up, _ in pairs]
-    writers = [writes_mac(up) for _, up, _ in pairs]
-    dead = set()
-    for i, (lower, upper, plain) in enumerate(pairs):
-        if not (plain and not plain & 8 and plain & 2 and writers[i]):
-            continue
-        j = next((k for k in range(i + 1, n) if writers[k]), None)
-        if j is None or j > n - 5:
-            continue
-        if any(reads[k] for k in range(i + 1, min(n, j + 4))):
-            continue
-        dead.add(i)
-    return dead
+    """Keep all issued flags so bounded returns expose the full pending ring."""
+    return set()
 
 
 def emit_block(key, start, pairs):
@@ -102,29 +109,33 @@ def emit_block(key, start, pairs):
     ]
     dead = dead_flag_pairs(pairs)
     for i, (lower, upper, plain) in enumerate(pairs):
+        # After the first pair of the block, vf0/vi0 only need restoring after
+        # pairs that can write them (F::plainEndC decides that at compile time).
+        end = "F::plainEnd(vu);" if i == 0 else f"F::plainEndC<0x{upper:08x}u, 0x{lower:08x}u>(vu);"
+        endKeep = "F::plainEndKeepBackup(vu);" if i == 0 else f"F::plainEndKeepBackupC<0x{upper:08x}u, 0x{lower:08x}u>(vu);"
         if i > 0:
             lines.append(f"    F::step(vu, e + b.offsets[{i}]);")
         if plain & 8 and i + 1 < len(pairs) and not is_branch(*pairs[i + 1][:2]):
             # Shadow / branch-VI pair whose next pair is not a branch: the
             # branch-VI backup would never be read, so skip recording it.
-            lines.append(f"    F::pairNB<0x{upper:08x}u, 0x{lower:08x}u>(vu, F::decoded(vu, s + {i}u), d, ds, gs, m);")
-            lines.append("    F::plainEnd(vu);")
+            lines.append(f"    F::pairNB<0x{upper:08x}u, 0x{lower:08x}u{', true' if i in dead else ''}>(vu, F::decoded(vu, s + {i}u), d, ds, gs, m);")
+            lines.append("    " + end)
             continue
         if plain == 0 or plain & 8:
             # Branch / E / D / T / I-bit / last pair (0), or a pair needing the
             # shadow or branch-VI handling (8): full pair logic, constant words.
-            lines.append(f"    F::pair<0x{upper:08x}u, 0x{lower:08x}u>(vu, F::decoded(vu, s + {i}u), d, ds, gs, m);")
+            lines.append(f"    F::pair<0x{upper:08x}u, 0x{lower:08x}u{', true' if i in dead else ''}>(vu, F::decoded(vu, s + {i}u), d, ds, gs, m);")
             if plain == 0:
                 lines.append(f"    ended = F::finishPairC<0x{upper:08x}u, 0x{lower:08x}u>(vu, cs);")
             else:
-                lines.append("    F::plainEndKeepBackup(vu);")
+                lines.append("    " + endKeep)
             continue
         parts = []
         if plain & 2:
             parts.append(f"F::upperC<0x{upper:08x}u{', true' if i in dead else ''}>(vu);")
         if plain & 4:
             parts.append(f"F::lowerC<0x{lower:08x}u, 0x{upper:08x}u>(vu, d, ds, gs, m);")
-        parts.append("F::plainEnd(vu);")
+        parts.append(end)
         lines.append("    " + " ".join(parts))
     lines += ["    return F::finish(vu, b, e, ended);", "}", ""]
     return "\n".join(lines)
