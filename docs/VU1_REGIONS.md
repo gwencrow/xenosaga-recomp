@@ -8,9 +8,9 @@ as with the plain blocks and the scheduler loop.
 
 Regions are **experimental and opt-in**. They need a generated region translation unit (built locally, never
 distributed) and `PS2X_VU1_REGIONS=1` at process start. Without the variable, the region TU registers its plain
-block table. The interpreter fallback, the CPU/OpenGL/Vulkan renderers and the launcher are unchanged. The
-older scheduled-program experiment (`PS2X_VU1_PROGRAMS`, `xenosaga_vu1_programs.cpp`) is a separate mechanism
-and remains offline-only.
+block table. The standard Windows launcher's **Optimize** option generates plain blocks with
+`tools/vu1gen.py`. Interpreter fallback remains available with either block table. The older scheduled-program
+experiment (`PS2X_VU1_PROGRAMS`, `xenosaga_vu1_programs.cpp`) is a separate mechanism and remains offline-only.
 
 ## Runtime switches
 
@@ -176,12 +176,17 @@ the W-R4-XSLR3 source tree exactly, and the suite was run again on the integrate
 request). The test inputs (captures, synthetic fixtures built on captured state, traces) are private and are
 not part of this repository.
 
-## Performance evidence (not frame rates)
+## Performance evidence
 
-* **Linux VU1 replay** (GS processing off, one pinned CPU, 50 captures): W-R4-XSLR3 needs 0.925× the VU1 time
-  of the previous region build (geomean; 0.907× total). The S2 cutscene image needs 0.71×; that figure is
-  in-sample for the supplementary formation. Replay excludes GS, IOP and EE work.
-* **Windows recorded routes** (i9-13900K, RTX 4090, Vulkan paraLLEl-GS, 1024×896, X16, 8 GS workers, audio on):
-  the S2 Woglinde cutscene window (guest cycles 12.0–14.2 G) ran at 28.5–28.8 FPS vs 27.0–27.3 FPS for the
-  previous build. These are interpolated from 5 s heartbeats. The S1 gameplay window stayed at the 30 FPS limit.
-  Two runs each, one route each. This is neither a sustained-30-FPS claim nor a full-game result.
+### Linux VU1 replay timing
+
+With GS processing off, one pinned CPU and 50 captures, W-R4-XSLR3 uses 0.925× the VU1 time of the previous
+region build by geometric mean and 0.907× by total time. The S2 cutscene image needs 0.71× and was used in
+supplementary region formation. Replay excludes GS, IOP and EE work.
+
+### Windows recorded route frame rates
+
+On an i9-13900K and RTX 4090 with Vulkan paraLLEl-GS, 1024×896, X16, eight GS workers and audio on, the S2
+Woglinde cutscene window (guest cycles 12.0–14.2 G) ran at 28.5–28.8 FPS vs 27.0–27.3 FPS for the previous
+region build. These rates were interpolated from 5 s heartbeats. The S1 gameplay window stayed at the 30 FPS
+cap in both builds. Each route had two runs per build. Sustained 30 FPS across the game remains unverified.

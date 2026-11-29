@@ -11,14 +11,14 @@ The OpenGL and CPU renderers remain available. Use them as references when diagn
 |---|---|
 | Validated system | Windows 11, Intel Core i9-13900K, NVIDIA GeForce RTX 4090, 64 GB RAM |
 | Attended gameplay on that system | Native (X1), 2x (X4), 2x + 8 samples (X8), 2x + 16 samples (X16); combat, area transitions, Game Over and save reload; the Woglinde EXIT and EVS markers; an OpenGL control run; a validation-layer run with no validation messages; the driver-hidden and fault-injection initialization-failure controls; normal shutdown; the standalone device test suites |
-| Performance | Frame rates remain below 30 FPS in demanding areas, including the central Woglinde terminals. Sustained 30 FPS has not been achieved. |
+| Performance | Demanding areas, including the tested Woglinde cutscene window, can run below 30 FPS. Sustained 30 FPS across the game remains unverified. |
 | Other GPUs and drivers (AMD, Intel, older NVIDIA) | untested |
 | Linux gameplay | not a target; the host test suites run on Linux with llvmpipe |
 | Launcher build | does not include the renderer yet (build it with the WSL2 workflow) |
 
-Known limitations: cinematic audio synchronization, frame-rate drops in demanding areas, and the general
-emulation-accuracy issues listed in the README. The vertical shadow streaking seen with OpenGL was not
-seen with Vulkan in the tested scenes.
+The Woglinde EXIT and EVS markers were visible in attended Vulkan testing after the SIF RPC stack fix.
+Character shadows in tested Vulkan scenes were free of the vertical streaking seen with OpenGL.
+Cutscene audio synchronization, frame pacing and other [known issues](../README.md#known-issues) remain open.
 
 ## Settings
 

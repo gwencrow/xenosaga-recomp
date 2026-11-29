@@ -10,8 +10,9 @@ Notable changes to Xenosaga Episode I: Recompiled are recorded here. This projec
   arithmetic, batched flag commits, static readiness pre-checks and VIF1 UNPACK fast paths.
 - Added experimental, opt-in register-local VU1 regions (`PS2X_VU1_REGIONS=1` with a locally generated region
   unit). They add dynamic-pair bridges, supplementary region heads, conservative cross-block flag deferral,
-  fused readiness tests and redundant readiness-store elimination. Without the variable the plain native
-  blocks run.
+  fused readiness tests and redundant readiness-store elimination. The standard launcher's **Optimize**
+  option generates plain native blocks from local gameplay. A build with a region unit uses its plain block
+  table when the variable is unset.
 - Added the region generator, schedule analyzer and dump parser (`tools/vu1regiongen.py`, `tools/vu1analyze.cpp`,
   `tools/vu1dumpparse.py`). They reproduce the qualified translation units byte for byte from the same private
   inputs.
@@ -20,11 +21,12 @@ Notable changes to Xenosaga Episode I: Recompiled are recorded here. This projec
 - Region code identity is process-unique, so a recycled interpreter address can no longer reuse a stale
   member-word check.
 - Host-time profiling is now opt-in with `PS2X_PROFILE=1`.
-- Qualified on Linux replay under the documented flag-equivalence contracts. The validated region build passed
-  333/333 comparisons and 72/72 code-lifetime trials, and the integrated source passed the same suite again. On
-  the recorded Windows S2 Woglinde cutscene route (RTX 4090, Vulkan 1024x896 X16), the guest-matched window ran
-  at 28.5-28.8 FPS vs 27.0-27.3 FPS with the previous region build. The S1 gameplay route stayed at 30 FPS.
-  Linux replay ratios are not frame rates. See [VU1 regions](docs/VU1_REGIONS.md).
+- Linux replay qualification under the canonical flag-equivalence contract passed 333/333 comparisons and
+  72/72 code-lifetime trials on the qualified region build and again on the integrated source. See
+  [VU1 regions](docs/VU1_REGIONS.md) for the contract and Linux replay timings.
+- In matched Windows trials (i9-13900K, RTX 4090, Vulkan 1024×896 X16, eight GS workers, audio on), the S2
+  Woglinde cutscene window ran at 28.5–28.8 FPS vs 27.0–27.3 FPS with the previous experimental region build.
+  S1 gameplay reached the 30 FPS cap in both builds. Each route had two runs per build.
 
 ### Graphics
 
@@ -53,9 +55,10 @@ Notable changes to Xenosaga Episode I: Recompiled are recorded here. This projec
 ### Known limitations
 
 - Vulkan gameplay has been validated on Windows 11 with an NVIDIA GeForce RTX 4090. Other GPU and driver configurations remain untested.
-- Sustained 30 FPS gameplay has not been achieved in demanding areas. The tested Woglinde cutscene window remains
-  below 30 FPS.
-- Cinematic audio synchronization remains unresolved.
+- The tested Woglinde cutscene window remains below 30 FPS. Sustained 30 FPS across the game remains unverified.
+- Audio synchronization, runtime timing and frame pacing remain open and are the next runtime priorities.
+- Remaining graphical artifacts in tested Vulkan builds include a small line beside the title menu and Woglinde
+  holographic terminal overflow and flicker.
 - Vulkan currently supports up to genuine 2x internal resolution.
 - The standard Windows launcher build does not yet include Vulkan.
 - Broader gameplay and full-game compatibility testing remain necessary.
@@ -77,7 +80,9 @@ Notable changes to Xenosaga Episode I: Recompiled are recorded here. This projec
 - Identified potential performance improvements through persistent GS state and reduced unnecessary synchronization and readback.
 - Continued investigation of native VU1 dispatch, interpreter fallback, CPU-side execution overhead and VIF1 synchronization.
 
-Vulkan gameplay integration remains experimental and is not yet available in the public runtime. Outstanding cross-device rendering differences require further validation. Standalone renderer measurements do not establish whole-game performance improvements.
+At this point in development, Vulkan gameplay integration was still experimental and had yet to enter the public
+runtime. Outstanding cross-device rendering differences required further validation. The standalone renderer
+measurements apply to controlled workloads.
 
 Related issues: [#6](https://github.com/gwencrow/xenosaga-recomp/issues/6), [#7](https://github.com/gwencrow/xenosaga-recomp/issues/7), [#11](https://github.com/gwencrow/xenosaga-recomp/issues/11), [#23](https://github.com/gwencrow/xenosaga-recomp/issues/23).
 
