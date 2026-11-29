@@ -11,8 +11,12 @@
 </p>
 
 An unofficial native PC port of **Xenosaga Episode I: Der Wille zur Macht**,
-focused on preserving the original experience while improving performance,
-visuals and support for modern hardware.
+focused on game preservation, graphical and performance improvements,
+support for modern hardware, and additional modifications.
+
+**No game files or precompiled game-derived executables are distributed.**
+Users must supply their own legally obtained game ISO. See the
+[distribution policy](docs/DISTRIBUTION.md).
 
 Built using [PS2Recomp](https://github.com/ran-j/PS2Recomp) and continuing
 the original port developed by
@@ -36,7 +40,7 @@ OpenGL and CPU rendering remain available as alternatives.
 
 ### Requirements
 
-- Your own copy of Xenosaga Episode I (USA, `SLUS-20469`) in ISO format
+- Your own legally obtained copy of Xenosaga Episode I (USA, `SLUS-20469`) in ISO format
 - Windows 10 or 11 (64-bit)
 - AVX2-capable processor
 - Approximately 10 GB of available storage
@@ -81,8 +85,9 @@ The experimental Vulkan renderer uses paraLLEl-GS and is the primary
 target for ongoing graphics accuracy and performance improvements.
 It supports up to 2× internal resolution with additional antialiasing modes.
 
-Vulkan currently requires a separate build through the WSL2 workflow.
-Integration into the standard Windows launcher is planned.
+A native Windows Vulkan build backend has been successfully tested.
+Integration into the standard Windows launcher and RecompLauncher
+remains in development. The WSL2 workflow remains available.
 
 See the [Vulkan renderer guide](docs/VULKAN.md) for build instructions,
 configuration and compatibility details.
