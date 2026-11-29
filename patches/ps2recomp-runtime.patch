@@ -4045,10 +4045,10 @@ index 67c8184..90278a3 100644
  #endif
 diff --git a/ps2xRuntime/include/runtime/ps2_vu1_fastops.h b/ps2xRuntime/include/runtime/ps2_vu1_fastops.h
 new file mode 100644
-index 0000000..2ec54d6
+index 0000000..6f25ec5
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/ps2_vu1_fastops.h
-@@ -0,0 +1,1366 @@
+@@ -0,0 +1,1477 @@
 +#ifndef PS2_VU1_FASTOPS_H
 +#define PS2_VU1_FASTOPS_H
 +
@@ -4063,6 +4063,7 @@ index 0000000..2ec54d6
 +
 +#include <algorithm>
 +#include <array>
++#include <cstddef>
 +#include <cstdint>
 +#include <cstring>
 +#include <immintrin.h>
@@ -4133,6 +4134,8 @@ index 0000000..2ec54d6
 +    // DEST bits (x=8 .. w=1) <-> component bits (x=1 .. w=8).
 +    inline constexpr uint8_t kReverse4[16] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
 +    inline constexpr float kIntScale[4] = {1.0f, 16.0f, 4096.0f, 32768.0f};
++    // Exact reciprocals (powers of two): x / kIntScale[k] == x * kIntInvScale[k] for every ITOF input.
++    inline constexpr float kIntInvScale[4] = {1.0f, 1.0f / 16.0f, 1.0f / 4096.0f, 1.0f / 32768.0f};
 +
 +    // Same as normalizeOperand on four lanes: denormals -> +-0, Inf/NaN -> +-max.
 +    PS2X_VU1_INLINE __m128 normalize4(__m128 v)
@@ -4167,6 +4170,23 @@ index 0000000..2ec54d6
 +        e = _mm_max_epu32(e, _mm_shuffle_epi32(e, 0x4E));
 +        e = _mm_max_epu32(e, _mm_shuffle_epi32(e, 0xB1));
 +        return static_cast<uint32_t>(_mm_cvtsi128_si32(e)) >> 23;
++    }
++
++    // Product-sum operand bound of fmac()/normalizeFmacResult: is the largest exponent field among all
++    // lanes of fs and ft and among Q and I >= 190? (Raw values, as normalizeFmacResult reads them.)
++    PS2X_VU1_INLINE bool productOperandsTooLarge(const VU1State &st, const float *fs, const float *ft)
++    {
++        static_assert(offsetof(VU1State, p) == offsetof(VU1State, q) + 4 && offsetof(VU1State, i) == offsetof(VU1State, q) + 8 &&
++                          offsetof(VU1State, r) == offsetof(VU1State, q) + 12,
++                      "q, p, i, r must be contiguous");
++        uint32_t qpir[4];
++        std::memcpy(qpir, reinterpret_cast<const char *>(&st) + offsetof(VU1State, q), sizeof(qpir));
++        const __m128i expMask = _mm_set1_epi32(0x7F800000);
++        __m128i e = _mm_max_epu32(_mm_and_si128(_mm_loadu_si128(reinterpret_cast<const __m128i *>(fs)), expMask),
++                                  _mm_and_si128(_mm_loadu_si128(reinterpret_cast<const __m128i *>(ft)), expMask));
++        e = _mm_max_epu32(e, _mm_and_si128(_mm_loadu_si128(reinterpret_cast<const __m128i *>(qpir)),
++                                           _mm_setr_epi32(0x7F800000, 0, 0x7F800000, 0)));
++        return _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpgt_epi32(e, _mm_set1_epi32((189 << 23) | 0x7FFFFF)))) != 0;
 +    }
 +
 +    PS2X_VU1_INLINE __m128 laneSelect(int laneMask)
@@ -4221,9 +4241,9 @@ index 0000000..2ec54d6
 +            const __m128 vs = normalize4(_mm_loadu_ps(vu.m_state.vf[fsr]));
 +            __m128 x;
 +            if (op <= 0x17u)
-+                x = _mm_set1_ps(vu.normalizeOperand(vu.m_state.vf[ftr][op & 3u]));
++                x = normalize4(_mm_set1_ps(vu.m_state.vf[ftr][op & 3u]));
 +            else if (op == 0x1Du || op == 0x1Fu)
-+                x = _mm_set1_ps(vu.normalizeOperand(vu.m_state.i));
++                x = normalize4(_mm_set1_ps(vu.m_state.i));
 +            else
 +                x = normalize4(_mm_loadu_ps(vu.m_state.vf[ftr]));
 +            storeLanes(vu.m_state.vf[fd(instr)], isMax ? _mm_max_ps(vs, x) : _mm_min_ps(vs, x), laneMask);
@@ -4235,20 +4255,22 @@ index 0000000..2ec54d6
 +            vu.m_currentUpperInstruction = instr;
 +            __m128 value = _mm_cvtepi32_ps(_mm_loadu_si128(reinterpret_cast<const __m128i *>(vu.m_state.vf[fsr])));
 +            if (special != 0x10u)
-+                value = _mm_div_ps(value, _mm_set1_ps(kIntScale[special & 3u]));
++                value = _mm_mul_ps(value, _mm_set1_ps(kIntInvScale[special & 3u]));
 +            storeLanes(vu.m_state.vf[ftr], value, laneMask);
 +            return true;
 +        }
 +        if (special >= 0x14u && special <= 0x17u) // FTOI0/4/12/15
 +        {
 +            vu.m_currentUpperInstruction = instr;
-+            float result[4];
-+            for (int c = 0; c < 4; ++c)
-+            {
-+                const int32_t iv = vuFloatToInt(vu.normalizeOperand(vu.m_state.vf[fsr][c]), kIntScale[special & 3u]);
-+                std::memcpy(&result[c], &iv, 4);
-+            }
-+            storeLanes(vu.m_state.vf[ftr], _mm_loadu_ps(result), laneMask);
++            // vuFloatToInt on four normalised lanes. v * 2^k is exact unless it overflows, and then
++            // |v * 2^k| >= 2^31 in every rounding mode, so comparing with 2^31 in float equals the
++            // double comparisons; cvttps truncates like the cast and gives INT_MIN for any input
++            // outside the int32 range, which is the result for <= -2^31 and becomes INT_MAX
++            // (INT_MIN ^ ~0) for >= 2^31.
++            const __m128 scaled = _mm_mul_ps(normalize4(_mm_loadu_ps(vu.m_state.vf[fsr])), _mm_set1_ps(kIntScale[special & 3u]));
++            const __m128i truncated = _mm_cvttps_epi32(scaled);
++            const __m128i positiveOverflow = _mm_castps_si128(_mm_cmpge_ps(scaled, _mm_set1_ps(2147483648.0f)));
++            storeLanes(vu.m_state.vf[ftr], _mm_castsi128_ps(_mm_xor_si128(truncated, positiveOverflow)), laneMask);
 +            return true;
 +        }
 +        if (special == 0x1Du) // ABS
@@ -4286,12 +4308,7 @@ index 0000000..2ec54d6
 +        if (productSum)
 +        {
 +            // Same operand bound as normalizeFmacResult's product-sum fast path.
-+            uint32_t qBits, iBits;
-+            std::memcpy(&qBits, &vu.m_state.q, 4);
-+            std::memcpy(&iBits, &vu.m_state.i, 4);
-+            const uint32_t operandExp = std::max(std::max(maxExponent4(vu.m_state.vf[fsr]), maxExponent4(vu.m_state.vf[ftr])),
-+                                                 std::max((qBits >> 23) & 0xFFu, (iBits >> 23) & 0xFFu));
-+            if (operandExp >= 190u)
++            if (productOperandsTooLarge(vu.m_state, vu.m_state.vf[fsr], vu.m_state.vf[ftr]))
 +                return false;
 +            minExp = 26;
 +        }
@@ -4301,13 +4318,13 @@ index 0000000..2ec54d6
 +        switch (fop.src)
 +        {
 +        case SrcBc:
-+            x = _mm_set1_ps(vu.normalizeOperand(vu.m_state.vf[ftr][op & 3u]));
++            x = normalize4(_mm_set1_ps(vu.m_state.vf[ftr][op & 3u]));
 +            break;
 +        case SrcQ:
-+            x = _mm_set1_ps(vu.normalizeOperand(vu.m_state.q));
++            x = normalize4(_mm_set1_ps(vu.m_state.q));
 +            break;
 +        case SrcI:
-+            x = _mm_set1_ps(vu.normalizeOperand(vu.m_state.i));
++            x = normalize4(_mm_set1_ps(vu.m_state.i));
 +            break;
 +        default:
 +            x = normalize4(_mm_loadu_ps(vu.m_state.vf[ftr]));
@@ -4378,21 +4395,31 @@ index 0000000..2ec54d6
 +            storeLanes(toAcc ? vu.m_state.acc : vu.m_state.vf[fd(instr)], result, laneMask);
 +            return true;
 +        }
-+        Vu::FlagPipelineEntry *entry = vu.allocFlagEntry();
-+        if (!entry)
++        // allocFlagEntry() + field stores, in one pass: the slot gets one complete value (the
++        // same fields the zero-initialised slot ended up with) instead of being zeroed first.
++        if (vu.m_flagCount >= Vu::kMaxFlagEntries)
++            vu.commitFlagsUpTo(vu.m_cycle);
++        if (vu.m_flagCount >= Vu::kMaxFlagEntries)
 +        {
 +            vu.reportReservedInstruction(true, 0xFFFFFFFFu);
 +        }
 +        else
 +        {
-+            entry->issueCycle = vu.m_cycle;
-+            entry->readyCycle = vu.m_cycle + Vu::kFmacLatency;
-+            entry->mac = static_cast<uint32_t>(kReverse4[zeros]) | (static_cast<uint32_t>(kReverse4[signs]) << 4);
-+            entry->status = (zeros ? 0x1u : 0u) | (signs ? 0x2u : 0u);
-+            entry->extraSticky = (productSigns ? 0x2u : 0u) | (productZeros ? 0x1u : 0u) | vu.m_deadSticky;
++            Vu::FlagPipelineEntry value;
++            value.readyCycle = vu.m_cycle + Vu::kFmacLatency;
++            value.issueCycle = vu.m_cycle;
++            value.mac = static_cast<uint32_t>(kReverse4[zeros]) | (static_cast<uint32_t>(kReverse4[signs]) << 4);
++            value.status = (zeros ? 0x1u : 0u) | (signs ? 0x2u : 0u);
++            value.extraSticky = (productSigns ? 0x2u : 0u) | (productZeros ? 0x1u : 0u) | vu.m_deadSticky;
++            value.clip = 0u;
++            value.valid = true;
++            value.writesMac = true;
++            value.writesStatus = true;
++            value.writesSticky = false;
++            value.writesClip = false;
++            vu.m_flagPipeline[(vu.m_flagHead + vu.m_flagCount) % Vu::kMaxFlagEntries] = value;
++            ++vu.m_flagCount;
 +            vu.m_deadSticky = 0u;
-+            entry->writesMac = true;
-+            entry->writesStatus = true;
 +        }
 +
 +        storeLanes(toAcc ? vu.m_state.acc : vu.m_state.vf[fd(instr)], result, laneMask);
@@ -4424,16 +4451,15 @@ index 0000000..2ec54d6
 +    // ---- helpers for generated native blocks (see vu1gen.py)
 +    static PS2X_VU1_INLINE uint64_t cycle(const Vu &vu) { return vu.m_cycle; }
 +
-+    // Advance to the next pair's scheduled cycle, exactly as runStaticBlock.
++    // Advance to the next pair's scheduled cycle, exactly as runStaticBlock. Without an active
++    // XGKICK only the scheduler clock moves: nothing reads m_state.cycles while a block runs, and
++    // the block's finish (finishStaticBlock -> advanceOneCycle) publishes it at the block boundary.
 +    static PS2X_VU1_INLINE void step(Vu &vu, uint64_t target)
 +    {
 +        if (vu.m_xgkick.active)
 +            vu.advanceTo(target);
 +        else
-+        {
 +            vu.m_cycle = target;
-+            vu.m_state.cycles = target;
-+        }
 +        if (vu.m_cycle >= vu.m_nextCommit)
 +            vu.commitReadyPipelines();
 +    }
@@ -4711,84 +4737,160 @@ index 0000000..2ec54d6
 +        vu.m_state.pc += 8u;
 +    }
 +
++    // Can the pair (constant words) write vf0 or vi0 in a generated block? Conservative: true unless
++    // the upper and the lower are each one of the forms below, whose destination is decoded here
++    // exactly as upper()/execUpperGeneric and lowerC do (lowerC writes VI only for registers != 0).
++    static constexpr bool upperMayWriteZeroReg(uint32_t u)
++    {
++        const uint32_t op = u & 0x3Fu;
++        const uint32_t ftr = (u >> 16) & 0x1Fu;
++        const uint32_t fdr = (u >> 6) & 0x1Fu;
++        if (op < 0x30u)
++            return fdr == 0u; // ADD..MINI families: vf[fd]
++        if (op < 0x3Cu)
++            return true; // reserved: leave to the generic reset
++        const uint32_t sp = (u & 3u) | ((u >> 4) & 0x7Cu);
++        if (sp <= 0x0Fu || (sp >= 0x18u && sp <= 0x1Cu) || sp == 0x1Eu || sp == 0x1Fu || (sp >= 0x20u && sp <= 0x2Eu && sp != 0x2Bu) ||
++            sp == 0x2Fu || sp == 0x30u)
++            return false; // ACC forms, CLIP, OPMULA, NOP: no VF register written
++        if ((sp >= 0x10u && sp <= 0x17u) || sp == 0x1Du)
++            return ftr == 0u; // ITOF / FTOI / ABS: vf[ft]
++        return true;
++    }
++    static constexpr bool lowerMayWriteZeroReg(uint32_t l)
++    {
++        if (l == 0x00000000u || l == 0x8000033Cu)
++            return false;
++        const uint32_t opHi = (l >> 25) & 0x7Fu;
++        const uint32_t vft = (l >> 16) & 0x1Fu;
++        const uint32_t funct = l & 0x3Fu;
++        const uint32_t funct2 = (l & 0x3u) | ((l >> 4) & 0x7Cu);
++        if (opHi == 0x00u)
++            return vft == 0u; // LQ
++        if (opHi == 0x01u || opHi == 0x04u || opHi == 0x05u || opHi == 0x08u || opHi == 0x09u)
++            return false; // SQ, ILW, ISW, IADDIU, ISUBIU (lowerC: VI writes only to it != 0)
++        if (opHi == 0x40u && (funct == 0x30u || funct == 0x31u || funct == 0x32u || funct == 0x34u || funct == 0x35u))
++            return false; // IADD ISUB IADDI IAND IOR (guarded)
++        if (opHi == 0x40u && funct >= 0x3Cu)
++        {
++            if (funct2 == 0x30u || funct2 == 0x31u || funct2 == 0x34u || funct2 == 0x3Du)
++                return vft == 0u; // MOVE MR32 LQI MFIR: vf[ft] (LQI's VI increment is guarded)
++            if (funct2 == 0x35u || funct2 == 0x3Cu)
++                return false; // SQI (guarded increment), MTIR (guarded)
++        }
++        if (opHi == 0x20u || opHi == 0x21u || opHi == 0x24u || opHi == 0x25u || opHi == 0x28u || opHi == 0x29u ||
++            (opHi >= 0x2Cu && opHi <= 0x2Fu))
++            return false; // branches handled in lowerC (link register guarded)
++        return true; // execLower: anything
++    }
++    template <uint32_t U, uint32_t L>
++    static constexpr bool pairMayWriteZeroReg() { return upperMayWriteZeroReg(U) || ((U & 0x80000000u) == 0u && lowerMayWriteZeroReg(L)); }
++
++    // plainEnd / plainEndKeepBackup for a pair that is not the first of its block: the vf0/vi0
++    // stores are only needed when this pair can have changed them.
++    template <uint32_t U, uint32_t L>
++    static PS2X_VU1_INLINE void plainEndC(Vu &vu)
++    {
++        if constexpr (pairMayWriteZeroReg<U, L>())
++            plainEnd(vu);
++        else
++        {
++            vu.m_viBranchBackupValid = false;
++            vu.m_state.pc += 8u;
++        }
++    }
++
 +    static PS2X_VU1_INLINE const Vu::DecodedInstructionPair &decoded(const Vu &vu, uint32_t pairIndex)
 +    {
 +        return vu.m_decodedCodeCache[pairIndex];
 +    }
 +
 +    // execPairDirect (without markPairWrites) with constant instruction words.
-+    template <uint32_t U, uint32_t L>
-+    static PS2X_VU1_INLINE void pair(Vu &vu, const Vu::DecodedInstructionPair &dec, uint8_t *data, uint32_t dataSize,
-+                                     GS &gs, PS2Memory *memory)
++    // Compile-time facts about a pair's constant words (checked against the decoder for every
++    // encoding they claim, against the decoder): an upper NOP writes no VF register, a lower
++    // NOP word reads/writes no VF or VI register, and with the I bit the lower word is never
++    // decoded. In those cases the decoder's upperVfShadowReg (and, without a lower op, viWrite)
++    // is 0, so the run-time checks fold away.
++    static constexpr bool upperIsNop(uint32_t u)
 +    {
-+        uint8_t writtenVi = 0u;
-+        int32_t oldVi = 0;
-+        const uint16_t viWrite = dec.lowerUsage.viWrite & 0xFFFEu;
-+        if (viWrite != 0u)
-+        {
-+            writtenVi = static_cast<uint8_t>(__builtin_ctz(viWrite));
-+            oldVi = vu.m_state.vi[writtenVi];
-+        }
++        return (u & 0x3Fu) >= 0x3Cu && (((u & 3u) | ((u >> 4) & 0x7Cu)) == 0x2Fu || ((u & 3u) | ((u >> 4) & 0x7Cu)) == 0x30u);
++    }
++    static constexpr bool lowerIsNop(uint32_t l) { return l == 0x00000000u || l == 0x8000033Cu; }
++    template <uint32_t U, uint32_t L>
++    static constexpr bool kPairHasShadow = (U & 0x80000000u) == 0u && !upperIsNop(U) && !lowerIsNop(L);
++    template <uint32_t U, uint32_t L>
++    static constexpr bool kPairMayWriteVi = (U & 0x80000000u) == 0u && !lowerIsNop(L);
++
++    // Shared body of pair<> / pairNB<>: the decoded fields are read once (the shadow copies
++    // below have char aliasing semantics, which otherwise forces a reload per use).
++    // DeadFlags: as for upperC (the generator proved the upper's MAC/status entry unobservable).
++    template <uint32_t U, uint32_t L, bool DeadFlags = false>
++    static PS2X_VU1_INLINE void pairBody(Vu &vu, uint8_t shadow, uint8_t *data, uint32_t dataSize, GS &gs,
++                                         PS2Memory *memory)
++    {
 +        if constexpr ((U & 0x80000000u) != 0u) // I-bit: the lower word is the immediate
 +        {
-+            upperC<U>(vu);
++            upperC<U, DeadFlags>(vu);
 +            const uint32_t bits = L;
 +            float immediate;
 +            std::memcpy(&immediate, &bits, sizeof(immediate));
 +            vu.m_state.i = vu.normalizeOperand(immediate);
 +        }
-+        else if (dec.upperVfShadowReg != 0u)
++        else if (kPairHasShadow<U, L> && shadow != 0u)
 +        {
 +            float oldVf[4];
 +            float upperVf[4];
-+            std::memcpy(oldVf, vu.m_state.vf[dec.upperVfShadowReg], sizeof(oldVf));
-+            upperC<U>(vu);
-+            std::memcpy(upperVf, vu.m_state.vf[dec.upperVfShadowReg], sizeof(upperVf));
-+            std::memcpy(vu.m_state.vf[dec.upperVfShadowReg], oldVf, sizeof(oldVf));
++            std::memcpy(oldVf, vu.m_state.vf[shadow], sizeof(oldVf));
++            upperC<U, DeadFlags>(vu);
++            std::memcpy(upperVf, vu.m_state.vf[shadow], sizeof(upperVf));
++            std::memcpy(vu.m_state.vf[shadow], oldVf, sizeof(oldVf));
 +            lowerC<L, U>(vu, data, dataSize, gs, memory);
-+            std::memcpy(vu.m_state.vf[dec.upperVfShadowReg], upperVf, sizeof(upperVf));
++            std::memcpy(vu.m_state.vf[shadow], upperVf, sizeof(upperVf));
 +        }
 +        else
 +        {
-+            upperC<U>(vu);
++            upperC<U, DeadFlags>(vu);
 +            lowerC<L, U>(vu, data, dataSize, gs, memory);
 +        }
++    }
++
++    template <uint32_t U, uint32_t L, bool DeadFlags = false>
++    static PS2X_VU1_INLINE void pair(Vu &vu, const Vu::DecodedInstructionPair &dec, uint8_t *data, uint32_t dataSize,
++                                     GS &gs, PS2Memory *memory)
++    {
++        uint8_t writtenVi = 0u;
++        int32_t oldVi = 0;
++        bool delaysBranchRead = false;
++        if constexpr (kPairMayWriteVi<U, L>)
++        {
++            const uint16_t viWrite = dec.lowerUsage.viWrite & 0xFFFEu;
++            if (viWrite != 0u)
++            {
++                writtenVi = static_cast<uint8_t>(__builtin_ctz(viWrite));
++                oldVi = vu.m_state.vi[writtenVi];
++                delaysBranchRead = dec.lowerUsage.delaysNextBranchRead;
++            }
++        }
++        uint8_t shadow = 0u;
++        if constexpr (kPairHasShadow<U, L>)
++            shadow = dec.upperVfShadowReg;
++        pairBody<U, L, DeadFlags>(vu, shadow, data, dataSize, gs, memory);
 +        vu.m_viBranchBackupValid = false;
-+        if (writtenVi != 0u && dec.lowerUsage.delaysNextBranchRead)
++        if (writtenVi != 0u && delaysBranchRead)
 +            vu.recordViWriteForBranch(writtenVi, oldVi);
 +    }
 +
 +    // pair<>() when the next pair's lower op is not a branch: nothing reads
 +    // the branch-VI backup (it is only valid for the very next pair), so it
 +    // is not recorded. End with plainEnd().
-+    template <uint32_t U, uint32_t L>
++    template <uint32_t U, uint32_t L, bool DeadFlags = false>
 +    static PS2X_VU1_INLINE void pairNB(Vu &vu, const Vu::DecodedInstructionPair &dec, uint8_t *data, uint32_t dataSize,
 +                                       GS &gs, PS2Memory *memory)
 +    {
-+        if constexpr ((U & 0x80000000u) != 0u) // I-bit: the lower word is the immediate
-+        {
-+            upperC<U>(vu);
-+            const uint32_t bits = L;
-+            float immediate;
-+            std::memcpy(&immediate, &bits, sizeof(immediate));
-+            vu.m_state.i = vu.normalizeOperand(immediate);
-+        }
-+        else if (dec.upperVfShadowReg != 0u)
-+        {
-+            float oldVf[4];
-+            float upperVf[4];
-+            std::memcpy(oldVf, vu.m_state.vf[dec.upperVfShadowReg], sizeof(oldVf));
-+            upperC<U>(vu);
-+            std::memcpy(upperVf, vu.m_state.vf[dec.upperVfShadowReg], sizeof(upperVf));
-+            std::memcpy(vu.m_state.vf[dec.upperVfShadowReg], oldVf, sizeof(oldVf));
-+            lowerC<L, U>(vu, data, dataSize, gs, memory);
-+            std::memcpy(vu.m_state.vf[dec.upperVfShadowReg], upperVf, sizeof(upperVf));
-+        }
-+        else
-+        {
-+            upperC<U>(vu);
-+            lowerC<L, U>(vu, data, dataSize, gs, memory);
-+        }
++        uint8_t shadow = 0u;
++        if constexpr (kPairHasShadow<U, L>)
++            shadow = dec.upperVfShadowReg;
++        pairBody<U, L, DeadFlags>(vu, shadow, data, dataSize, gs, memory);
 +    }
 +
 +    static PS2X_VU1_INLINE bool finishPair(Vu &vu, const Vu::DecodedInstructionPair &dec, uint32_t codeSize)
@@ -4806,6 +4908,15 @@ index 0000000..2ec54d6
 +        vu.m_state.vf[0][3] = 1.0f;
 +        vu.m_state.vi[0] = 0;
 +        vu.m_state.pc += 8u;
++    }
++
++    template <uint32_t U, uint32_t L>
++    static PS2X_VU1_INLINE void plainEndKeepBackupC(Vu &vu)
++    {
++        if constexpr (pairMayWriteZeroReg<U, L>())
++            plainEndKeepBackup(vu);
++        else
++            vu.m_state.pc += 8u;
 +    }
 +
 +    static inline bool generic(Vu &vu, uint32_t pairIndex, uint32_t codeSize, uint8_t *data, uint32_t dataSize,
@@ -16469,7 +16580,7 @@ index 45cb9d2..d4d2a6a 100644
      CloseWindow();
  
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
-index f872edd..9be3a09 100644
+index f872edd..52e6456 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 +++ b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 @@ -1,3 +1,6 @@
@@ -16479,7 +16590,7 @@ index f872edd..9be3a09 100644
  // Based on Blackline Interactive implementation
  #include "runtime/ps2_memory.h"
  #include <cstring>
-@@ -283,6 +286,25 @@ void PS2Memory::processVIF0Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -283,6 +286,247 @@ void PS2Memory::processVIF0Data(const uint8_t *data, uint32_t sizeBytes)
      }
  }
  
@@ -16502,10 +16613,232 @@ index f872edd..9be3a09 100644
 +    }
 +}
 +
++namespace
++{
++    // VIF1 UNPACK fast path (unmasked, MODE 0/3, CL >= WL): see processVIF1Data. Writes the same
++    // lanes with the same values as the generic per-vector loop for these cases.
++    static_assert(PS2_VU1_DATA_SIZE >= 0x400u * 16u, "UNPACK fast path assumes 1024 VU1 data qwords");
++
++    inline uint32_t unpackLoad32(const uint8_t *p)
++    {
++        uint32_t v;
++        std::memcpy(&v, p, sizeof(v));
++        return v;
++    }
++
++    template <uint32_t VL, uint32_t VN, bool ZEXT>
++    void unpackFast(uint8_t *vu, const uint8_t *src, uint32_t count, uint32_t vuAddr, uint32_t cl, uint32_t wl)
++    {
++        constexpr uint32_t comps = VN + 1u;
++        constexpr uint32_t bytesPerVector = (VL == 3u) ? 2u : comps * (VL == 0u ? 4u : VL == 1u ? 2u : 1u);
++        const auto ext = [](uint32_t raw) -> uint32_t
++        {
++            if constexpr (VL == 1u)
++                return ZEXT ? (raw & 0xFFFFu) : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(raw)));
++            else if constexpr (VL == 2u)
++                return ZEXT ? (raw & 0xFFu) : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(raw)));
++            else
++                return raw;
++        };
++        uint32_t blockBase = vuAddr;
++        uint32_t cyclePos = 0u;
++        for (uint32_t i = 0; i < count; ++i, src += bytesPerVector)
++        {
++            uint8_t *dst = vu + ((blockBase + cyclePos) & 0x3FFu) * 16u;
++            if (++cyclePos == wl)
++            {
++                cyclePos = 0u;
++                blockBase += cl;
++            }
++            uint32_t lanes[4];
++            if constexpr (VL == 3u) // V4-5
++            {
++                uint16_t packed;
++                std::memcpy(&packed, src, sizeof(packed));
++                lanes[0] = packed & 0x1Fu;
++                lanes[1] = (packed >> 5) & 0x1Fu;
++                lanes[2] = (packed >> 10) & 0x1Fu;
++                lanes[3] = (packed >> 15) & 0x01u;
++                std::memcpy(dst, lanes, 16u);
++            }
++            else if constexpr (comps == 1u) // S-x: broadcast
++            {
++                uint32_t raw;
++                if constexpr (VL == 0u)
++                    raw = unpackLoad32(src);
++                else if constexpr (VL == 1u)
++                {
++                    uint16_t h;
++                    std::memcpy(&h, src, sizeof(h));
++                    raw = h;
++                }
++                else
++                    raw = src[0];
++                const uint32_t v = ext(raw);
++                lanes[0] = lanes[1] = lanes[2] = lanes[3] = v;
++                std::memcpy(dst, lanes, 16u);
++            }
++            else // Vn-x: first n lanes, the others keep VU memory
++            {
++                for (uint32_t c = 0; c < comps; ++c)
++                {
++                    uint32_t raw;
++                    if constexpr (VL == 0u)
++                        raw = unpackLoad32(src + c * 4u);
++                    else if constexpr (VL == 1u)
++                    {
++                        uint16_t h;
++                        std::memcpy(&h, src + c * 2u, sizeof(h));
++                        raw = h;
++                    }
++                    else
++                        raw = src[c];
++                    lanes[c] = ext(raw);
++                }
++                std::memcpy(dst, lanes, comps * 4u);
++            }
++        }
++    }
++
++    template <uint32_t VL, bool ZEXT>
++    void unpackFastVn(uint32_t vn, uint8_t *vu, const uint8_t *src, uint32_t count, uint32_t vuAddr, uint32_t cl, uint32_t wl)
++    {
++        switch (vn)
++        {
++        case 0: unpackFast<VL, 0u, ZEXT>(vu, src, count, vuAddr, cl, wl); break;
++        case 1: unpackFast<VL, 1u, ZEXT>(vu, src, count, vuAddr, cl, wl); break;
++        case 2: unpackFast<VL, 2u, ZEXT>(vu, src, count, vuAddr, cl, wl); break;
++        default: unpackFast<VL, 3u, ZEXT>(vu, src, count, vuAddr, cl, wl); break;
++        }
++    }
++
++    // Masked variant (MODE 0/3, CL >= WL): per write-cycle position m (cyclePos capped at 3) and lane,
++    // STMASK selects decompressed data (0), ROW (1), COL[m] (2) or write protection (3); see the generic loop.
++    template <uint32_t VL, uint32_t VN, bool ZEXT>
++    void unpackFastMasked(uint8_t *vu, const uint8_t *src, uint32_t count, uint32_t vuAddr, uint32_t cl, uint32_t wl,
++                          uint32_t mask, const uint32_t row[4], const uint32_t col[4])
++    {
++        constexpr uint32_t comps = VN + 1u;
++        constexpr bool allLanes = VL == 3u || comps == 1u; // V4-5 and S-x define all four lanes
++        constexpr uint32_t bytesPerVector = (VL == 3u) ? 2u : comps * (VL == 0u ? 4u : VL == 1u ? 2u : 1u);
++        // Per position: lanes taking decompressed data, lanes taking a constant, and those constants.
++        uint32_t dataSel[4][4], constSel[4][4], constVal[4][4];
++        for (uint32_t m = 0; m < 4u; ++m)
++            for (uint32_t f = 0; f < 4u; ++f)
++            {
++                const uint32_t spec = (mask >> ((m * 4u + f) * 2u)) & 3u;
++                dataSel[m][f] = (spec == 0u && (allLanes || f < comps)) ? ~0u : 0u;
++                constSel[m][f] = (spec == 1u || spec == 2u) ? ~0u : 0u;
++                constVal[m][f] = spec == 1u ? row[f] : spec == 2u ? col[m] : 0u;
++            }
++        const auto ext = [](uint32_t raw) -> uint32_t
++        {
++            if constexpr (VL == 1u)
++                return ZEXT ? (raw & 0xFFFFu) : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(raw)));
++            else if constexpr (VL == 2u)
++                return ZEXT ? (raw & 0xFFu) : static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(raw)));
++            else
++                return raw;
++        };
++        uint32_t blockBase = vuAddr;
++        uint32_t cyclePos = 0u;
++        for (uint32_t i = 0; i < count; ++i, src += bytesPerVector)
++        {
++            uint8_t *dst = vu + ((blockBase + cyclePos) & 0x3FFu) * 16u;
++            const uint32_t m = cyclePos > 3u ? 3u : cyclePos;
++            if (++cyclePos == wl)
++            {
++                cyclePos = 0u;
++                blockBase += cl;
++            }
++            uint32_t data[4] = {0u, 0u, 0u, 0u};
++            if constexpr (VL == 3u)
++            {
++                uint16_t packed;
++                std::memcpy(&packed, src, sizeof(packed));
++                data[0] = packed & 0x1Fu;
++                data[1] = (packed >> 5) & 0x1Fu;
++                data[2] = (packed >> 10) & 0x1Fu;
++                data[3] = (packed >> 15) & 0x01u;
++            }
++            else
++            {
++                for (uint32_t c = 0; c < comps; ++c)
++                {
++                    uint32_t raw;
++                    if constexpr (VL == 0u)
++                        raw = unpackLoad32(src + c * 4u);
++                    else if constexpr (VL == 1u)
++                    {
++                        uint16_t h;
++                        std::memcpy(&h, src + c * 2u, sizeof(h));
++                        raw = h;
++                    }
++                    else
++                        raw = src[c];
++                    data[c] = ext(raw);
++                }
++                if constexpr (comps == 1u)
++                    data[1] = data[2] = data[3] = data[0];
++            }
++            uint32_t lanes[4];
++            std::memcpy(lanes, dst, sizeof(lanes));
++            for (uint32_t f = 0; f < 4u; ++f)
++            {
++                const uint32_t withConst = (lanes[f] & ~constSel[m][f]) | (constVal[m][f] & constSel[m][f]);
++                lanes[f] = (withConst & ~dataSel[m][f]) | (data[f] & dataSel[m][f]);
++            }
++            std::memcpy(dst, lanes, sizeof(lanes));
++        }
++    }
++
++    template <uint32_t VL, bool ZEXT>
++    void unpackMaskedVn(uint32_t vn, uint8_t *vu, const uint8_t *src, uint32_t count, uint32_t vuAddr, uint32_t cl,
++                        uint32_t wl, uint32_t mask, const uint32_t row[4], const uint32_t col[4])
++    {
++        switch (vn)
++        {
++        case 0: unpackFastMasked<VL, 0u, ZEXT>(vu, src, count, vuAddr, cl, wl, mask, row, col); break;
++        case 1: unpackFastMasked<VL, 1u, ZEXT>(vu, src, count, vuAddr, cl, wl, mask, row, col); break;
++        case 2: unpackFastMasked<VL, 2u, ZEXT>(vu, src, count, vuAddr, cl, wl, mask, row, col); break;
++        default: unpackFastMasked<VL, 3u, ZEXT>(vu, src, count, vuAddr, cl, wl, mask, row, col); break;
++        }
++    }
++
++    void unpackMaskedDispatch(uint32_t vl, uint32_t vn, bool zext, uint8_t *vu, const uint8_t *src, uint32_t count,
++                              uint32_t vuAddr, uint32_t cl, uint32_t wl, uint32_t mask, const uint32_t row[4],
++                              const uint32_t col[4])
++    {
++        if (vl == 3u)
++            unpackFastMasked<3u, 3u, false>(vu, src, count, vuAddr, cl, wl, mask, row, col);
++        else if (vl == 0u)
++            unpackMaskedVn<0u, false>(vn, vu, src, count, vuAddr, cl, wl, mask, row, col);
++        else if (vl == 1u)
++            zext ? unpackMaskedVn<1u, true>(vn, vu, src, count, vuAddr, cl, wl, mask, row, col)
++                 : unpackMaskedVn<1u, false>(vn, vu, src, count, vuAddr, cl, wl, mask, row, col);
++        else
++            zext ? unpackMaskedVn<2u, true>(vn, vu, src, count, vuAddr, cl, wl, mask, row, col)
++                 : unpackMaskedVn<2u, false>(vn, vu, src, count, vuAddr, cl, wl, mask, row, col);
++    }
++
++    void unpackFastDispatch(uint32_t vl, uint32_t vn, bool zext, uint8_t *vu, const uint8_t *src, uint32_t count,
++                            uint32_t vuAddr, uint32_t cl, uint32_t wl)
++    {
++        if (vl == 3u)
++            unpackFast<3u, 3u, false>(vu, src, count, vuAddr, cl, wl); // V4-5 only (caller checks vn == 3)
++        else if (vl == 0u)
++            unpackFastVn<0u, false>(vn, vu, src, count, vuAddr, cl, wl);
++        else if (vl == 1u)
++            zext ? unpackFastVn<1u, true>(vn, vu, src, count, vuAddr, cl, wl) : unpackFastVn<1u, false>(vn, vu, src, count, vuAddr, cl, wl);
++        else
++            zext ? unpackFastVn<2u, true>(vn, vu, src, count, vuAddr, cl, wl) : unpackFastVn<2u, false>(vn, vu, src, count, vuAddr, cl, wl);
++    }
++}
++
  void PS2Memory::processVIF1Data(uint32_t srcPhys, uint32_t sizeBytes)
  {
      if (sizeBytes == 0u || srcPhys >= PS2_RAM_SIZE)
-@@ -297,6 +319,7 @@ void PS2Memory::processVIF1Data(uint32_t srcPhys, uint32_t sizeBytes)
+@@ -297,6 +541,7 @@ void PS2Memory::processVIF1Data(uint32_t srcPhys, uint32_t sizeBytes)
  
  void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
  {
@@ -16513,7 +16846,7 @@ index f872edd..9be3a09 100644
      if (sizeBytes == 0u)
          return;
  
-@@ -304,33 +327,9 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -304,33 +549,9 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
  
      while (pos + 4 <= sizeBytes)
      {
@@ -16550,7 +16883,7 @@ index f872edd..9be3a09 100644
          uint32_t cmd;
          memcpy(&cmd, data + pos, 4);
          pos += 4;
-@@ -416,6 +415,21 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -416,6 +637,21 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                  vif1_regs.tops = (vif1_regs.base + vif1_regs.ofst) & 0x3FFu;
              vif1_regs.stat ^= (1u << 7); // toggle DBF
  
@@ -16572,7 +16905,7 @@ index f872edd..9be3a09 100644
              if (m_vu1MscalCallback)
                  m_vu1MscalCallback(startPC, runTop, runItop);
              continue;
-@@ -469,6 +483,7 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -469,6 +705,7 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
              uint32_t destAddr = (uint32_t)imm * 8u;
              const uint32_t instructionCount = (num == 0u) ? 256u : static_cast<uint32_t>(num);
              const uint32_t mpgBytes = instructionCount * 8u;
@@ -16580,7 +16913,7 @@ index f872edd..9be3a09 100644
              if (m_vu1Code && destAddr < PS2_VU1_CODE_SIZE && mpgBytes > 0)
              {
                  uint32_t copyBytes = mpgBytes;
-@@ -476,8 +491,27 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -476,8 +713,27 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
                      copyBytes = PS2_VU1_CODE_SIZE - destAddr;
                  if (pos + copyBytes <= sizeBytes)
                  {
@@ -16610,7 +16943,7 @@ index f872edd..9be3a09 100644
                  }
              }
              pos += mpgBytes;
-@@ -498,13 +532,49 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+@@ -498,13 +754,49 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
              if (qwCount > 0)
              {
                  const bool directHl = (opcode == VIF_DIRECTHL);
@@ -16665,8 +16998,31 @@ index f872edd..9be3a09 100644
                  }
              }
  
+@@ -572,7 +864,21 @@ void PS2Memory::processVIF1Data(const uint8_t *data, uint32_t sizeBytes)
+ 
+             const bool zeroExtend = (imm & 0x4000u) != 0u;
+ 
+-            if (m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes)
++            const uint32_t unpackMode = vif1_regs.mode & 3u;
++            if (m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes && !maskEnable &&
++                (unpackMode == 0u || unpackMode == 3u) && cl >= wl && (vl != 3u || vn == 3u))
++            {
++                // Common case: every vector has source data, no mask and no ROW addition.
++                unpackFastDispatch(vl, vn, zeroExtend, m_vu1Data, data + pos, writeVectorCount, vuAddr, cl, wl);
++            }
++            else if (m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes && maskEnable &&
++                     (unpackMode == 0u || unpackMode == 3u) && cl >= wl && (vl != 3u || vn == 3u))
++            {
++                // Masked, no ROW addition: ROW/COL/MASK are only read.
++                unpackMaskedDispatch(vl, vn, zeroExtend, m_vu1Data, data + pos, writeVectorCount, vuAddr, cl, wl,
++                                     vif1_regs.mask, vif1_regs.row, vif1_regs.col);
++            }
++            else if (m_vu1Data && totalBytes > 0 && pos + totalBytes <= sizeBytes)
+             {
+                 const uint8_t *srcBase = data + pos;
+                 uint32_t srcIndex = 0u;
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index f19e281..2dd21f6 100644
+index f19e281..5bdfff9 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 @@ -1,16 +1,25 @@
@@ -17046,7 +17402,7 @@ index f19e281..2dd21f6 100644
              write.sequence = ++m_nextWriteSequence;
              write.laneMask = laneMask;
              std::copy(value, value + 4, write.value.begin());
-@@ -742,13 +816,17 @@ void VU1Interpreter::queueAccWrite(uint8_t laneMask, const float value[4], uint3
+@@ -742,110 +816,196 @@ void VU1Interpreter::queueAccWrite(uint8_t laneMask, const float value[4], uint3
      reportReservedInstruction(true, 0xFFFFFFF5u);
  }
  
@@ -17058,24 +17414,49 @@ index f19e281..2dd21f6 100644
 +    // FCAND, ...), a full ring, an FDIV status update and the end of the
 +    // program need them. Entries are in issue order, so this replays them in
 +    // the same order the per-cycle commit did.
-+    while (m_flagCount != 0u && m_flagPipeline[m_flagHead].readyCycle <= now)
++    uint32_t count = m_flagCount;
++    uint32_t head = m_flagHead;
++    if (count == 0u || m_flagPipeline[head].readyCycle > now)
++        return;
++    // Ring position and the flag registers live in locals for the whole batch: as members of
++    // the same object they would otherwise be stored/reloaded on every entry (aliasing).
++    uint32_t mac = m_state.mac;
++    uint32_t status = m_state.status;
++    uint32_t clip = m_state.clip;
++    do
      {
 -        if (!entry.valid || entry.readyCycle > m_cycle)
 -            continue;
 -
-+        FlagPipelineEntry &entry = m_flagPipeline[m_flagHead];
-+        m_flagHead = (m_flagHead + 1u) % kMaxFlagEntries;
-+        --m_flagCount;
++        FlagPipelineEntry &entry = m_flagPipeline[head];
++        head = (head + 1u) % kMaxFlagEntries;
++        --count;
          if (entry.writesMac)
-             m_state.mac = entry.mac;
+-            m_state.mac = entry.mac;
++            mac = entry.mac;
          if (entry.writesStatus)
-@@ -762,90 +840,158 @@ void VU1Interpreter::commitReadyPipelines()
+         {
+             const uint32_t current = entry.status & 0xFu;
+-            m_state.status = (m_state.status & 0xFF0u) | current | ((current | entry.extraSticky) << 6);
++            status = (status & 0xFF0u) | current | ((current | entry.extraSticky) << 6);
+         }
+         if (entry.writesSticky)
+         {
+-            m_state.status = (m_state.status & 0x03Fu) | (entry.status & 0xFC0u);
++            status = (status & 0x03Fu) | (entry.status & 0xFC0u);
          }
          if (entry.writesClip)
-             m_state.clip = entry.clip;
+-            m_state.clip = entry.clip;
 -        entry = {};
+-    }
++            clip = entry.clip;
 +        entry.valid = false; // allocFlagEntry clears the rest
-     }
++    } while (count != 0u && m_flagPipeline[head].readyCycle <= now);
++    m_flagHead = head;
++    m_flagCount = count;
++    m_state.mac = mac;
++    m_state.status = status;
++    m_state.clip = clip;
 +}
 +
 +void VU1Interpreter::commitReadyPipelines()
@@ -17134,14 +17515,15 @@ index f19e281..2dd21f6 100644
 +            if (!store.valid)
 +                continue;
 +            if (store.readyCycle > now)
-+            {
-+                pendingMin = std::min(pendingMin, store.readyCycle);
-+                continue;
-+            }
-+            if (m_activeVuData && store.address + 16u <= m_activeVuDataSize)
              {
 -                if ((store.laneMask & laneForComponent(component)) != 0u)
 -                    oldWords[component] = store.words[component];
++                pendingMin = std::min(pendingMin, store.readyCycle);
++                continue;
+             }
+-            std::memcpy(m_activeVuData + store.address, oldWords, sizeof(oldWords));
++            if (m_activeVuData && store.address + 16u <= m_activeVuDataSize)
++            {
 +                uint32_t oldWords[4]{};
 +                std::memcpy(oldWords, m_activeVuData + store.address, sizeof(oldWords));
 +                for (uint32_t component = 0; component < 4u; ++component)
@@ -17150,8 +17532,7 @@ index f19e281..2dd21f6 100644
 +                        oldWords[component] = store.words[component];
 +                }
 +                std::memcpy(m_activeVuData + store.address, oldWords, sizeof(oldWords));
-             }
--            std::memcpy(m_activeVuData + store.address, oldWords, sizeof(oldWords));
++            }
 +            store = {};
          }
 -        store = {};
@@ -17173,19 +17554,19 @@ index f19e281..2dd21f6 100644
 +            if (!write.valid)
 +                continue;
 +            if (write.readyCycle > now)
-             {
--                m_state.vf[write.reg][component] = write.value[component];
++            {
 +                pendingMin = std::min(pendingMin, write.readyCycle);
 +                continue;
-             }
++            }
 +            for (uint32_t component = 0; component < 4u; ++component)
-+            {
+             {
+-                m_state.vf[write.reg][component] = write.value[component];
 +                if ((write.laneMask & laneForComponent(component)) != 0u &&
 +                    m_vfLatestWrite[write.reg][component] == write.sequence)
 +                {
 +                    m_state.vf[write.reg][component] = write.value[component];
 +                }
-+            }
+             }
 +            write = {};
          }
 -        write = {};
@@ -17233,19 +17614,19 @@ index f19e281..2dd21f6 100644
 +            if (!write.valid)
 +                continue;
 +            if (write.readyCycle > now)
-+            {
-+                pendingMin = std::min(pendingMin, write.readyCycle);
-+                continue;
-+            }
-+            for (uint32_t component = 0; component < 4u; ++component)
              {
 -                m_state.acc[component] = write.value[component];
++                pendingMin = std::min(pendingMin, write.readyCycle);
++                continue;
+             }
++            for (uint32_t component = 0; component < 4u; ++component)
++            {
 +                if ((write.laneMask & laneForComponent(component)) != 0u &&
 +                    m_accLatestWrite[component] == write.sequence)
 +                {
 +                    m_state.acc[component] = write.value[component];
 +                }
-             }
++            }
 +            write = {};
          }
 -        write = {};
@@ -17270,7 +17651,7 @@ index f19e281..2dd21f6 100644
      while (m_xgkick.active && m_xgkick.cycleCredit >= 2u)
      {
          m_xgkick.cycleCredit -= 2u;
-@@ -857,11 +1003,12 @@ void VU1Interpreter::progressXgkick()
+@@ -857,11 +1017,12 @@ void VU1Interpreter::progressXgkick()
          }
  
          const uint32_t qwordOffset = m_xgkick.copiedBytes;
@@ -17288,7 +17669,7 @@ index f19e281..2dd21f6 100644
          m_xgkick.copiedBytes += 16u;
  
          if (m_xgkick.currentTagEnd == 0u)
-@@ -922,7 +1069,7 @@ void VU1Interpreter::finishXgkick()
+@@ -922,7 +1083,7 @@ void VU1Interpreter::finishXgkick()
      if (m_activeMemory)
          m_activeMemory->submitGifPacket(GifPathId::Path1, m_xgkick.packet.data(), m_xgkick.totalBytes);
      else if (m_activeGs)
@@ -17297,7 +17678,7 @@ index f19e281..2dd21f6 100644
      m_xgkick.active = false;
  }
  
-@@ -932,7 +1079,10 @@ void VU1Interpreter::startXgkick(uint32_t qwordAddress)
+@@ -932,7 +1093,10 @@ void VU1Interpreter::startXgkick(uint32_t qwordAddress)
          return;
  
      const uint32_t sourceAddress = (qwordAddress * 16u) % m_activeVuDataSize;
@@ -17309,7 +17690,7 @@ index f19e281..2dd21f6 100644
      m_xgkick.active = true;
      m_xgkick.sourceAddress = sourceAddress;
      m_xgkick.cycleCredit = 1u; // XGKICK's issue cycle counts toward PATH1.
-@@ -945,14 +1095,30 @@ void VU1Interpreter::advanceOneCycle()
+@@ -945,14 +1109,30 @@ void VU1Interpreter::advanceOneCycle()
      m_state.cycles = m_cycle;
      // LSU commits become visible at the cycle boundary before PATH1 consumes
      // its next qword from VU memory.
@@ -17344,7 +17725,7 @@ index f19e281..2dd21f6 100644
  }
  
  bool VU1Interpreter::pipelinesPending() const
-@@ -982,96 +1148,142 @@ bool VU1Interpreter::pipelinesPending() const
+@@ -982,96 +1162,142 @@ bool VU1Interpreter::pipelinesPending() const
  
  void VU1Interpreter::flushPipelines()
  {
@@ -17415,11 +17796,6 @@ index f19e281..2dd21f6 100644
 -                if ((access.lanes & laneForComponent(component)) != 0u)
 -                    ready = std::max(ready, m_vfReady[access.reg][component]);
 -            }
--        }
--        for (uint32_t reg = 1; reg < m_viReady.size(); ++reg)
--        {
--            if ((usage->viRead & (1u << reg)) != 0u)
--                ready = std::max(ready, m_viReady[reg]);
 +            const std::array<uint64_t, 4> &lanes = m_vfReady[access.reg];
 +            // Branch-free: a lane outside the mask contributes 0.
 +            ready = std::max<uint64_t>(ready, lanes[0] & (0ull - ((access.lanes >> 3) & 1u)));
@@ -17427,11 +17803,16 @@ index f19e281..2dd21f6 100644
 +            ready = std::max<uint64_t>(ready, lanes[2] & (0ull - ((access.lanes >> 1) & 1u)));
 +            ready = std::max<uint64_t>(ready, lanes[3] & (0ull - (access.lanes & 1u)));
          }
--        for (uint32_t component = 0; component < 4u; ++component)
+-        for (uint32_t reg = 1; reg < m_viReady.size(); ++reg)
 +        for (uint32_t mask = usage->viRead & 0xFFFEu; mask != 0u; mask &= mask - 1u)
 +            ready = std::max(ready, m_viReady[__builtin_ctz(mask)]);
 +        if (usage->accRead != 0u)
          {
+-            if ((usage->viRead & (1u << reg)) != 0u)
+-                ready = std::max(ready, m_viReady[reg]);
+-        }
+-        for (uint32_t component = 0; component < 4u; ++component)
+-        {
 -            if ((usage->accRead & laneForComponent(component)) != 0u)
 -                ready = std::max(ready, m_accReady[component]);
 +            if (usage->accRead & 0x8u)
@@ -17543,7 +17924,7 @@ index f19e281..2dd21f6 100644
      }
  }
  
-@@ -1534,9 +1746,11 @@ VU1Interpreter::DecodedInstructionPair VU1Interpreter::decodeInstructionPair(con
+@@ -1534,9 +1760,11 @@ VU1Interpreter::DecodedInstructionPair VU1Interpreter::decodeInstructionPair(con
  void VU1Interpreter::rebuildDecodedCodeCache(const uint8_t *vuCode, uint32_t codeSize,
                                               const PS2Memory *memory, uint64_t generation)
  {
@@ -17558,7 +17939,7 @@ index f19e281..2dd21f6 100644
  
      m_cachedVuCode = vuCode;
      m_cachedMemory = memory;
-@@ -1545,17 +1759,17 @@ void VU1Interpreter::rebuildDecodedCodeCache(const uint8_t *vuCode, uint32_t cod
+@@ -1545,17 +1773,17 @@ void VU1Interpreter::rebuildDecodedCodeCache(const uint8_t *vuCode, uint32_t cod
      m_decodedCodeCacheValid = true;
  }
  
@@ -17579,7 +17960,7 @@ index f19e281..2dd21f6 100644
  
      const uint64_t generation = m_unit == Unit::VU1 ? memory->getVU1CodeGeneration() : memory->getVU0CodeGeneration();
      if (!m_decodedCodeCacheValid ||
-@@ -1567,8 +1781,13 @@ VU1Interpreter::DecodedInstructionPair VU1Interpreter::getDecodedInstructionPair
+@@ -1567,8 +1795,13 @@ VU1Interpreter::DecodedInstructionPair VU1Interpreter::getDecodedInstructionPair
          rebuildDecodedCodeCache(vuCode, codeSize, memory, generation);
      }
      const uint32_t pairIndex = pc / 8u;
@@ -17595,7 +17976,7 @@ index f19e281..2dd21f6 100644
      return m_decodedCodeCache[pairIndex];
  }
  
-@@ -1589,6 +1808,15 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
+@@ -1589,6 +1822,15 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
                               GS &gs, PS2Memory *memory,
                               uint32_t startPC, uint32_t top, uint32_t itop,
                               uint32_t maxCycles)
@@ -17611,7 +17992,7 @@ index f19e281..2dd21f6 100644
  {
      resetScheduler();
      m_state.pc = startPC & microAddressMask();
-@@ -1605,46 +1833,889 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
+@@ -1605,46 +1847,890 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
      m_state.vf[0][1] = 0.0f;
      m_state.vf[0][2] = 0.0f;
      m_state.vf[0][3] = 1.0f;
@@ -17742,8 +18123,8 @@ index f19e281..2dd21f6 100644
 +        m_pendingHaltT = tHalt;
 +    }
 +    return ended;
-+}
-+
+ }
+ 
 +
 +
 +namespace
@@ -18054,9 +18435,12 @@ index f19e281..2dd21f6 100644
 +        logStaticBlock(block, startIndex, vuCode);
 +}
 +
-+bool VU1Interpreter::staticEntryOk(const StaticBlock &block) const
++inline bool VU1Interpreter::staticEntryOk(const StaticBlock &block) const
 +{
 +    const uint64_t entry = m_cycle;
++    // Every register is ready by m_readyMax: with entry >= m_readyMax the first live-in already
++    // meets the break test below, so the scan can be skipped.
++    if (entry < m_readyMax)
 +    for (const StaticLane &l : block.liveIns)
 +    {
 +        const uint64_t limit = entry + l.offset;
@@ -18109,16 +18493,14 @@ index f19e281..2dd21f6 100644
 +    nativeRuns = g_vu1NativeBlockRuns.load(std::memory_order_relaxed);
 +    interpretedRuns = g_vu1InterpretedBlockRuns.load(std::memory_order_relaxed);
 +    registeredBlocks = VU1Interpreter::compiledBlockCount();
- }
- 
++}
++
 +bool VU1Interpreter::runStaticBlock(const StaticBlock &block, uint32_t startIndex, uint32_t codeSize, uint8_t *vuData,
 +                                    uint32_t dataSize, GS &gs, PS2Memory *memory, ReplayDispatch *replay)
 +{
-+    if (block.compiled && (!replay || replay->allowNative))
-+        bumpCounter(g_vu1NativeBlockRuns);
-+    else
-+        bumpCounter(g_vu1InterpretedBlockRuns);
-+    if (block.compiled && (!replay || replay->allowNative))
++    const bool native = block.compiled && (!replay || replay->allowNative);
++    bumpCounter(native ? g_vu1NativeBlockRuns : g_vu1InterpretedBlockRuns);
++    if (native)
 +    {
 +        if (replay)
 +        {
@@ -18368,7 +18750,7 @@ index f19e281..2dd21f6 100644
 +    const uint16_t vuX87 = static_cast<uint16_t>(previousX87 | 0x0C00u);
 +    __asm__ volatile("fldcw %0" : : "m"(vuX87));
      const uint64_t budgetEnd = m_cycle + maxCycles;
-+    bool programEnded = false;
+     bool programEnded = false;
 +    // PS2X_VU1_FAST=0 restores the original delayed-write path (for comparisons).
 +    static const bool fastWrites = [] {
 +        const char *env = std::getenv("PS2X_VU1_FAST");
@@ -18447,7 +18829,10 @@ index f19e281..2dd21f6 100644
 +                                 bool fastWrites, bool staticBlocks, ReplayDispatch *replay,
 +                                 const uint16_t *regionEnds)
 +{
-     bool programEnded = false;
++    bool programEnded = false;
++    const bool staticPath = staticBlocks && fastWrites && m_unit == Unit::VU1;
++    if (staticPath && m_staticBlocks.size() != kMaxDecodedPairs)
++        m_staticBlocks.resize(kMaxDecodedPairs);
      while (m_cycle < budgetEnd && !m_stopRequested)
      {
 -        commitReadyPipelines();
@@ -18471,11 +18856,8 @@ index f19e281..2dd21f6 100644
 +        const DecodedInstructionPair &decoded = cachedPair ? m_decodedCodeCache[pairIndex]
 +                                                           : getDecodedInstructionPairForPc(vuCode, codeSize, memory, m_state.pc);
 +
-+        if (staticBlocks && fastWrites && m_unit == Unit::VU1 && cachedPair && !m_state.branchPending && !m_state.ebit &&
-+            !m_state.haltAfterDelaySlot)
++        if (staticPath && cachedPair && !m_state.branchPending && !m_state.ebit && !m_state.haltAfterDelaySlot)
 +        {
-+            if (m_staticBlocks.size() != kMaxDecodedPairs)
-+                m_staticBlocks.resize(kMaxDecodedPairs);
 +            StaticBlock &block = m_staticBlocks[pairIndex];
 +            if (block.epoch != m_decodeEpoch)
 +                buildStaticBlock(block, vuCode, codeSize, pairIndex);
@@ -18508,7 +18890,7 @@ index f19e281..2dd21f6 100644
  
          uint64_t readyCycle = calculatePairReadyCycle(decoded);
          while (readyCycle > m_cycle)
-@@ -1660,6 +2731,12 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1660,6 +2746,12 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          if (m_cycle >= budgetEnd)
              break;
  
@@ -18521,7 +18903,7 @@ index f19e281..2dd21f6 100644
          uint8_t writtenVi = 0u;
          int32_t oldVi = 0;
          for (uint32_t reg = 1; reg < 16u; ++reg)
-@@ -1766,73 +2843,14 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1766,73 +2858,14 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          markPairWrites(decoded);
          if (writtenVi != 0u && decoded.lowerUsage.delaysNextBranchRead)
              recordViWriteForBranch(writtenVi, oldVi);
