@@ -43,7 +43,7 @@ A CPU renderer is available for systems without compatible graphics hardware.
 
 ### Installation
 
-1. Download and extract the repository.
+1. [Download the project ZIP](https://github.com/gwencrow/xenosaga-recomp/archive/refs/heads/master.zip) and extract it.
 2. Open [`Xenosaga Launcher.bat`](Xenosaga%20Launcher.bat).
 3. Select **Choose disc image...** and open your game ISO.
 4. Select **Install build tools**.
@@ -85,12 +85,15 @@ one Windows 11 system with an NVIDIA RTX 4090. See the
 
 - Native Windows x64 execution with integrated VU1 performance improvements
 - Higher-resolution rendering with OpenGL and an experimental Vulkan option
-- Restored Woglinde EXIT and EVS indicators after a runtime fix
-- Improved character shadows in tested Vulkan scenes, where the vertical streaking seen with OpenGL did not appear
 - Fullscreen and experimental widescreen support
 - Keyboard and controller support
 - Optional battle fast-forward and gameplay settings
 - Built-in FPS counter and screenshot capture
+
+### Recent development highlights
+
+- Restored missing environmental indicators in the Woglinde.
+- Improved character shadow rendering in tested Vulkan scenes.
 
 ## Performance
 
@@ -116,7 +119,7 @@ remains unverified.
 
 ### Earlier comparisons
 
-The previous documentation reported 18.2 to 30.0 FPS in demanding
+Earlier development benchmarks showed improvements from 18.2 to 30.0 FPS in demanding
 gameplay and 17.1 to 28.7 FPS in a Woglinde cutscene, comparing an
 earlier development build with an experimental build. Those recorded
 windows used the hardware and Vulkan settings above. For the separate
@@ -191,7 +194,7 @@ major runtime priorities.
 
 - [ ] [Improved installation experience](https://github.com/gwencrow/xenosaga-recomp/issues/8)
 - [ ] [Vulkan support in the standard launcher](https://github.com/gwencrow/xenosaga-recomp/issues/42)
-- [ ] RecompLauncher integration (planned)
+- [ ] [RecompLauncher integration](https://github.com/gwencrow/xenosaga-recomp/issues/54)
 - [ ] [Broader GPU and driver compatibility](https://github.com/gwencrow/xenosaga-recomp/issues/43)
 
 ## Documentation

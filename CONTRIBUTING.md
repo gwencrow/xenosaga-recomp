@@ -13,6 +13,7 @@ You need your own USA copy of Xenosaga Episode I (`SLUS-20469`). The game is rec
 - [WSL2 build guide](docs/BUILD_WSL.md)
 - [Development guide](docs/DEVELOPMENT.md)
 - [VU1 performance and validation](docs/VU1_PERFORMANCE.md)
+- [Experimental VU1 regions and validation contracts](docs/VU1_REGIONS.md)
 
 The runtime is based on PS2Recomp commit `e563698` with the project patch in `patches/ps2recomp-runtime.patch`. Follow the documented build process rather than committing changes to a generated runtime checkout.
 
@@ -28,7 +29,7 @@ There is no need for direct write access. Maintainers review contributions befor
 
 ## Testing
 
-For runtime changes, run the relevant host regression tests and, where practical, a Windows gameplay test. For performance changes, compare the same scene or recorded route with matching settings. VU1 changes must preserve architectural state, ordered GIF output and guest cycle counts in the supported strict replay tests. Do not enable experimental whole-program execution in gameplay without separate validation.
+For runtime changes, run the relevant host regression tests and, where practical, a Windows gameplay test. For performance changes, compare the same scene or recorded route with matching settings. Ordinary native VU1 block changes must pass the [strict replay gate](docs/VU1_PERFORMANCE.md). Experimental region changes must satisfy the applicable [flag-equivalence contract and qualification gates](docs/VU1_REGIONS.md). Canonical flag equivalence is not strict raw-state equivalence. All modes must preserve architectural behavior, ordered GIF output, guest cycle counts and the other requirements of their documented contracts. Do not enable experimental whole-program execution in gameplay without separate validation.
 
 The project has known regression failures and incomplete gameplay coverage. Report existing failures separately from new ones. Documentation-only changes do not require a game rebuild.
 
