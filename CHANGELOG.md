@@ -4,6 +4,28 @@ Notable changes to Xenosaga Episode I: Recompiled are recorded here. This projec
 
 ## Unreleased
 
+### VU1 performance
+
+- Integrated the qualified native VU1 performance work into the runtime patch. It adds four-lane native
+  arithmetic, batched flag commits, static readiness pre-checks and VIF1 UNPACK fast paths.
+- Added experimental, opt-in register-local VU1 regions (`PS2X_VU1_REGIONS=1` with a locally generated region
+  unit). They add dynamic-pair bridges, supplementary region heads, conservative cross-block flag deferral,
+  fused readiness tests and redundant readiness-store elimination. Without the variable the plain native
+  blocks run.
+- Added the region generator, schedule analyzer and dump parser (`tools/vu1regiongen.py`, `tools/vu1analyze.cpp`,
+  `tools/vu1dumpparse.py`). They reproduce the qualified translation units byte for byte from the same private
+  inputs.
+- Fixed `tools/vu1gen.py`. It now validates VBL records (truncation, pair range, key) and keeps every issued FMAC
+  flag entry, because budget-bounded VU1 calls can observe the pending flag ring.
+- Region code identity is process-unique, so a recycled interpreter address can no longer reuse a stale
+  member-word check.
+- Host-time profiling is now opt-in with `PS2X_PROFILE=1`.
+- Qualified on Linux replay under the documented flag-equivalence contracts. The validated region build passed
+  333/333 comparisons and 72/72 code-lifetime trials, and the integrated source passed the same suite again. On
+  the recorded Windows S2 Woglinde cutscene route (RTX 4090, Vulkan 1024x896 X16), the guest-matched window ran
+  at 28.5-28.8 FPS vs 27.0-27.3 FPS with the previous region build. The S1 gameplay route stayed at 30 FPS.
+  Linux replay ratios are not frame rates. See [VU1 regions](docs/VU1_REGIONS.md).
+
 ### Graphics
 
 - Added an experimental Vulkan renderer based on paraLLEl-GS (`renderer = vulkan`), using the game's raw GIF stream.
@@ -31,7 +53,8 @@ Notable changes to Xenosaga Episode I: Recompiled are recorded here. This projec
 ### Known limitations
 
 - Vulkan gameplay has been validated on Windows 11 with an NVIDIA GeForce RTX 4090. Other GPU and driver configurations remain untested.
-- Sustained 30 FPS gameplay has not been achieved in demanding areas.
+- Sustained 30 FPS gameplay has not been achieved in demanding areas. The tested Woglinde cutscene window remains
+  below 30 FPS.
 - Cinematic audio synchronization remains unresolved.
 - Vulkan currently supports up to genuine 2x internal resolution.
 - The standard Windows launcher build does not yet include Vulkan.
