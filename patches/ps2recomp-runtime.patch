@@ -3694,15 +3694,16 @@ index ea86a9c..9becb9b 100644
          uint32_t start;
 diff --git a/ps2xRuntime/include/runtime/ps2_profile.h b/ps2xRuntime/include/runtime/ps2_profile.h
 new file mode 100644
-index 0000000..5dc4984
+index 0000000..fc3dc5d
 --- /dev/null
 +++ b/ps2xRuntime/include/runtime/ps2_profile.h
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,44 @@
 +#pragma once
 +// Lightweight host-time counters for finding emulation bottlenecks.
 +#include <atomic>
 +#include <chrono>
 +#include <cstdint>
++#include <cstdlib>
 +
 +namespace ps2_profile
 +{
@@ -3720,13 +3721,20 @@ index 0000000..5dc4984
 +    inline std::atomic<uint64_t> g_ns[Count]{};
 +    inline std::atomic<uint64_t> g_calls[Count]{};
 +
++    // A07F FT: per-event host-time accounting is opt-in (PS2X_PROFILE=1). Without it a scope reads no clock and
++    // touches no shared counter (the heartbeat then reports 0 for these shares; FPS reporting is unaffected).
++    inline const bool g_enabled = [] { const char *e = std::getenv("PS2X_PROFILE"); return e && e[0] == '1'; }();
++
 +    struct Scope
 +    {
 +        Counter counter;
-+        std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
++        bool on = g_enabled;
++        std::chrono::steady_clock::time_point start = on ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 +        explicit Scope(Counter c) : counter(c) {}
 +        ~Scope()
 +        {
++            if (!on)
++                return;
 +            const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
 +                                std::chrono::steady_clock::now() - start).count();
 +            g_ns[counter].fetch_add(static_cast<uint64_t>(ns), std::memory_order_relaxed);
@@ -3781,7 +3789,7 @@ index 0000000..54c7333
 +std::string ps2x_stallProbeReport();
 +uint64_t ps2x_probeNowMs();
 diff --git a/ps2xRuntime/include/runtime/ps2_vu1.h b/ps2xRuntime/include/runtime/ps2_vu1.h
-index 67c8184..90278a3 100644
+index 67c8184..db58694 100644
 --- a/ps2xRuntime/include/runtime/ps2_vu1.h
 +++ b/ps2xRuntime/include/runtime/ps2_vu1.h
 @@ -2,7 +2,10 @@
@@ -3795,7 +3803,7 @@ index 67c8184..90278a3 100644
  
  class GS;
  class PS2Memory;
-@@ -62,7 +65,83 @@ public:
+@@ -62,7 +65,84 @@ public:
      VU1State &state() { return m_state; }
      const VU1State &state() const { return m_state; }
  
@@ -3869,6 +3877,7 @@ index 67c8184..90278a3 100644
 +
  private:
 +    friend struct VU1FastOps;
++    friend struct VU1RegionOps; // A07F experimental register-local regions (ps2_vu1_region.h)
 +    template <size_t... Layout>
 +    struct BlockAbi {};
 +
@@ -3879,7 +3888,7 @@ index 67c8184..90278a3 100644
      enum Pipeline : uint8_t
      {
          PipelineNone = 0,
-@@ -193,7 +272,7 @@ private:
+@@ -193,7 +273,7 @@ private:
  
      static constexpr uint32_t kFmacLatency = 4u;
      static constexpr uint32_t kAccForwardLatency = 1u;
@@ -3888,7 +3897,7 @@ index 67c8184..90278a3 100644
      static constexpr uint32_t kMaxPendingStores = 8u;
      static constexpr uint32_t kMaxPendingVfWrites = 16u;
      static constexpr uint32_t kMaxPendingViWrites = 8u;
-@@ -209,17 +288,53 @@ private:
+@@ -209,17 +289,56 @@ private:
      uint64_t m_cachedCodeGeneration = 0;
      bool m_decodedCodeCacheValid = false;
  
@@ -3931,6 +3940,9 @@ index 67c8184..90278a3 100644
 +    // Lazy decode: when the microcode changes the epoch is bumped and each
 +    // pair is re-decoded the first time it runs (not all 2048 at once).
 +    uint32_t m_decodeEpoch = 1;
++    // A07F-R2: process-unique identity of the current decoded code image, from a global counter at every
++    // rebuildDecodedCodeCache; never reused within the process (0 = none / counter exhausted).
++    uint64_t m_codeIdentity = 0;
 +    std::array<uint32_t, kMaxDecodedPairs> m_pairEpoch{};
      XgkickPipeline m_xgkick{};
      std::array<std::array<uint64_t, 4>, 32> m_vfReady{};
@@ -3942,7 +3954,16 @@ index 67c8184..90278a3 100644
      std::array<std::array<uint64_t, 4>, 32> m_vfLatestWrite{};
      std::array<uint64_t, 16> m_viLatestWrite{};
      std::array<uint64_t, 4> m_accLatestWrite{};
-@@ -242,7 +357,11 @@ private:
+@@ -239,10 +358,20 @@ private:
+     bool m_stopRequested = false;
+     bool m_pendingHaltD = false;
+     bool m_pendingHaltT = false;
++    // A07F: what a multi-block region needs from the scheduler loop that called it. runScheduled sets both on
++    // entry; a region checks the budget at each internal block boundary exactly as the loop would, and
++    // accounts the blocks it ran past the first (noteRegionBlocks) exactly as runStaticBlock does per block.
++    uint64_t m_regionBudgetEnd = 0;
++    ReplayDispatch *m_regionReplay = nullptr;
++    void noteRegionBlocks(uint32_t blocks, uint32_t pairs);
  
      void run(uint8_t *vuCode, uint32_t codeSize,
               uint8_t *vuData, uint32_t dataSize,
@@ -3955,7 +3976,7 @@ index 67c8184..90278a3 100644
  
      InstructionUsage decodeUpperUsage(uint32_t upper) const;
      InstructionUsage decodeLowerUsage(uint32_t lower) const;
-@@ -250,10 +369,29 @@ private:
+@@ -250,10 +379,29 @@ private:
      static void addVfWrite(InstructionUsage &usage, uint8_t reg, uint8_t lanes);
      static uint8_t vfReadLanes(const InstructionUsage &usage, uint8_t reg);
      DecodedInstructionPair decodeInstructionPair(const uint8_t *vuCode, uint32_t pc) const;
@@ -3986,7 +4007,7 @@ index 67c8184..90278a3 100644
      void execLower(uint32_t instr, uint8_t *vuData, uint32_t dataSize, GS &gs, PS2Memory *memory, uint32_t upperInstr);
  
      void applyDest(float *dst, const float *result, uint8_t dest);
-@@ -278,22 +416,53 @@ private:
+@@ -278,22 +426,53 @@ private:
  
      void resetScheduler();
      void commitReadyPipelines();
@@ -5524,6 +5545,494 @@ index 0000000..6f25ec5
 +        return h;
 +    }
 +}
++
++#endif
+diff --git a/ps2xRuntime/include/runtime/ps2_vu1_region.h b/ps2xRuntime/include/runtime/ps2_vu1_region.h
+new file mode 100644
+index 0000000..90cd6ed
+--- /dev/null
++++ b/ps2xRuntime/include/runtime/ps2_vu1_region.h
+@@ -0,0 +1,482 @@
++#ifndef PS2_VU1_REGION_H
++#define PS2_VU1_REGION_H
++
++// A07F experimental register-local VU1 regions (generated by runs/a07f/tools/regiongen.py). NOT production code.
++//
++// A region runs a set of frozen-F static blocks (F's own schedules, from F's buildStaticBlock) inside one native
++// function. VF/VI/ACC stay in C++ locals across pairs and across internal block boundaries. Every other piece of
++// state (flags ring, Q/P/I/R, FDIV/EFU, stores, XGKICK, readiness tables) stays in the interpreter object and is
++// updated at the same cycles, in the same order, as F's generated blocks and F's scheduler loop would update it.
++// Each VF register and ACC is carried twice: raw bits (architectural) and normalize4(raw) (the operand form). The
++// invariant n == normalize4(v) holds by construction, so FMAC operands need no per-use normalisation.
++//
++// The helpers below mirror ps2_vu1_fastops.h (VU1FastOps::fmac / simple) line for line, on values.
++
++#include "runtime/ps2_vu1_fastops.h"
++
++#include <atomic>
++
++struct VU1RegionOps
++{
++    using Vu = VU1Interpreter;
++    // Each generated region is an explicit specialization Region<Tag> with a TU-local tag type: as a member of
++    // VU1RegionOps (a friend of VU1Interpreter) it can use the interpreter state directly.
++    template <typename Tag>
++    struct Region;
++
++    // ---- entry contract helpers
++
++    struct CodeWord
++    {
++        uint16_t pair;
++        uint32_t lower, upper;
++    };
++    // An interpreter address and its local generation counters can recur after destruction (A07F-R1 finding), so
++    // the cache is keyed on the interpreter's process-unique decoded-code identity (m_codeIdentity, never reused).
++    // tag = (identity << 1) | ok, one relaxed atomic word. Identity 0 (none / exhausted) always runs the full check.
++    struct CodeCache
++    {
++        std::atomic<uint64_t> tag{0};
++    };
++    static __attribute__((noinline, cold)) bool codeCheck(const Vu &vu, const CodeWord *w, size_t n, CodeCache &c)
++    {
++        bool ok = vu.m_decodedCodeCacheValid && vu.m_cachedVuCode != nullptr && vu.m_cachedCodeSize == 0x4000u;
++        for (size_t k = 0; ok && k < n; ++k)
++        {
++            uint32_t lo, up;
++            std::memcpy(&lo, vu.m_cachedVuCode + w[k].pair * 8u, 4);
++            std::memcpy(&up, vu.m_cachedVuCode + w[k].pair * 8u + 4u, 4);
++            ok = lo == w[k].lower && up == w[k].upper;
++        }
++        if (vu.m_codeIdentity != 0u && vu.m_decodedCodeCacheValid)
++            c.tag.store((vu.m_codeIdentity << 1) | (ok ? 1u : 0u), std::memory_order_relaxed);
++        return ok;
++    }
++    static PS2X_VU1_INLINE bool codeOk(const Vu &vu, const CodeWord *w, size_t n, CodeCache &c)
++    {
++        const uint64_t t = c.tag.load(std::memory_order_relaxed);
++        if (vu.m_codeIdentity != 0u && vu.m_decodedCodeCacheValid && (t >> 1) == vu.m_codeIdentity)
++            return (t & 1u) != 0u;
++        return codeCheck(vu, w, n, c);
++    }
++    // fastWrites mode never queues VF/VI/ACC writes; commitReadyPipelines can then not change a register the
++    // region holds in a local. Checked, not assumed.
++    static PS2X_VU1_INLINE bool writePipesIdle(const Vu &vu)
++    {
++        return vu.m_nextVfCommit == ~0ull && vu.m_nextViCommit == ~0ull && vu.m_nextAccCommit == ~0ull;
++    }
++
++    // ---- values
++
++    static PS2X_VU1_INLINE __m128 norm(__m128 v) { return vu1fast::normalize4(v); }
++    static PS2X_VU1_INLINE float bitsf(uint32_t bits)
++    {
++        float f;
++        std::memcpy(&f, &bits, sizeof(f));
++        return f;
++    }
++    static PS2X_VU1_INLINE __m128 vf0() { return _mm_setr_ps(0.0f, 0.0f, 0.0f, 1.0f); }
++    template <int Lane>
++    static PS2X_VU1_INLINE __m128 splat(__m128 v) { return _mm_shuffle_ps(v, v, Lane * 0x55); }
++    template <int Mask>
++    static PS2X_VU1_INLINE __m128 blend(__m128 a, __m128 b)
++    {
++        if constexpr (Mask == 0)
++            return a;
++        else if constexpr (Mask == 15)
++            return b;
++        else
++            return _mm_blend_ps(a, b, Mask);
++    }
++
++    // productOperandsTooLarge on raw register values (all four lanes of fs and ft, raw Q and I from VU state).
++    static PS2X_VU1_INLINE bool productOperandsTooLarge(const Vu &vu, __m128 fs, __m128 ft)
++    {
++        uint32_t qpir[4];
++        std::memcpy(qpir, reinterpret_cast<const char *>(&vu.m_state) + offsetof(VU1State, q), sizeof(qpir));
++        const __m128i expMask = _mm_set1_epi32(0x7F800000);
++        __m128i e = _mm_max_epu32(_mm_and_si128(_mm_castps_si128(fs), expMask), _mm_and_si128(_mm_castps_si128(ft), expMask));
++        e = _mm_max_epu32(e, _mm_and_si128(_mm_loadu_si128(reinterpret_cast<const __m128i *>(qpir)),
++                                           _mm_setr_epi32(0x7F800000, 0, 0x7F800000, 0)));
++        return _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpgt_epi32(e, _mm_set1_epi32((189 << 23) | 0x7FFFFF)))) != 0;
++    }
++
++    // ---- flags ring: VU1FastOps::fmac's allocation, with head/count/dead-sticky held in the caller's locals
++
++    static __attribute__((noinline, cold)) void ringFull(Vu &vu, uint64_t cyc, uint32_t pc, uint32_t &fh, uint32_t &fc,
++                                                         uint32_t reservedCode = 0xFFFFFFFFu)
++    {
++        vu.m_flagHead = fh;
++        vu.m_flagCount = fc;
++        vu.commitFlagsUpTo(cyc);
++        if (vu.m_flagCount >= Vu::kMaxFlagEntries)
++        {
++            vu.m_cycle = cyc;
++            vu.m_state.pc = pc;
++            vu.reportReservedInstruction(true, reservedCode);
++        }
++        fh = vu.m_flagHead;
++        fc = vu.m_flagCount;
++    }
++
++    // CLIP (execUpperGeneric case 0x1F + queueClip) on raw register values: same comparison on raw bits, same
++    // working-clip shift and the same zero-initialised ring entry (allocFlagEntry) with only the clip written.
++    static PS2X_VU1_INLINE void clip(Vu &vu, __m128 vsRaw, __m128 vtRaw, uint64_t cyc, uint32_t pc, uint32_t &fh, uint32_t &fc)
++    {
++        alignas(16) uint32_t sb[4], tb[4];
++        _mm_store_ps(reinterpret_cast<float *>(sb), vsRaw);
++        _mm_store_ps(reinterpret_cast<float *>(tb), vtRaw);
++        const uint32_t wBits = tb[3];
++        const int32_t limit = (wBits & 0x7F800000u) != 0u ? static_cast<int32_t>(wBits & 0x7FFFFFFFu) : 0x007FFFFF;
++        uint32_t flags = 0u;
++        for (int c = 0; c < 3; ++c)
++        {
++            if (static_cast<int32_t>(sb[c]) > limit)
++                flags |= 1u << (2 * c);
++            if (static_cast<int32_t>(sb[c] ^ 0x80000000u) > limit)
++                flags |= 2u << (2 * c);
++        }
++        vu.m_workingClip = ((vu.m_workingClip << 6) | (flags & 0x3Fu)) & 0xFFFFFFu;
++        if (fc >= Vu::kMaxFlagEntries)
++            ringFull(vu, cyc, pc, fh, fc, 0xFFFFFFFDu);
++        if (fc < Vu::kMaxFlagEntries)
++        {
++            Vu::FlagPipelineEntry entry{};
++            entry.valid = true;
++            entry.issueCycle = cyc;
++            entry.readyCycle = cyc + Vu::kFmacLatency;
++            entry.clip = vu.m_workingClip;
++            entry.writesClip = true;
++            vu.m_flagPipeline[(fh + fc) % Vu::kMaxFlagEntries] = entry;
++            ++fc;
++        }
++    }
++
++    // FMAC fast path on values: identical checks, maths and flag entry to VU1FastOps::fmac<Dead>. Returns false
++    // (nothing changed) when it cannot prove the lane results exact; the caller then runs execUpperGeneric.
++    // On success 'result' holds the result in the written lanes; the caller blends it into the destination.
++    template <uint32_t I, bool Dead>
++    static PS2X_VU1_INLINE bool fmac(Vu &vu, __m128 vsRaw, __m128 vsN, __m128 vtRaw, __m128 vtN, __m128 accN, uint64_t cyc,
++                                     uint32_t pc, uint32_t &fh, uint32_t &fc, uint32_t &dsk, __m128 &result)
++    {
++        using namespace vu1fast;
++        constexpr uint32_t op = I & 0x3Fu;
++        constexpr bool toAcc = op >= 0x3Cu;
++        constexpr uint32_t special = (I & 3u) | ((I >> 4) & 0x7Cu);
++        constexpr FastOp fop = kFastOps[toAcc ? special : op];
++        static_assert(fop.kind != FastNone, "not a fast FMAC op");
++        constexpr uint8_t d = dest(I);
++        if constexpr (d == 0u)
++        {
++            result = vsN; // unused: nothing written, no flag update (as applyFmacDest)
++            return true;
++        }
++        else
++        {
++            constexpr bool productSum = fop.kind == FastMadd || fop.kind == FastMsub;
++            int minExp = 1;
++            if constexpr (productSum)
++            {
++                if (productOperandsTooLarge(vu, vsRaw, vtRaw))
++                    return false;
++                minExp = 26;
++            }
++            const __m128 vs = vsN;
++            __m128 x;
++            if constexpr (fop.src == SrcBc)
++                x = splat<static_cast<int>(op & 3u)>(vtN);
++            else if constexpr (fop.src == SrcQ)
++                x = normalize4(_mm_set1_ps(vu.m_state.q));
++            else if constexpr (fop.src == SrcI)
++                x = normalize4(_mm_set1_ps(vu.m_state.i));
++            else
++                x = vtN;
++            constexpr int laneMask = kReverse4[d];
++            const int zeroOperand = (fop.kind == FastMul || productSum) ? ((zeroLanes(vs) | zeroLanes(x)) & laneMask) : 0;
++            __m128 r;
++            int productSigns = 0;
++            int productZeros = 0;
++            if constexpr (fop.kind == FastAdd)
++                r = _mm_add_ps(vs, x);
++            else if constexpr (fop.kind == FastSub)
++                r = _mm_sub_ps(vs, x);
++            else if constexpr (fop.kind == FastMul)
++                r = _mm_mul_ps(vs, x);
++            else
++            {
++                const __m128 product = _mm_mul_ps(vs, x);
++                if (unsafeLanes(product, 1) & laneMask & ~zeroOperand)
++                    return false;
++                productSigns = _mm_movemask_ps(product) & laneMask;
++                productZeros = zeroOperand;
++                r = fop.kind == FastMadd ? _mm_add_ps(accN, product) : _mm_sub_ps(accN, product);
++            }
++            const int zeros = zeroLanes(r) & laneMask;
++            int unsafe = unsafeLanes(r, minExp) & laneMask;
++            if constexpr (fop.kind == FastAdd || fop.kind == FastSub)
++                unsafe &= ~zeros;
++            else if constexpr (fop.kind == FastMul)
++                unsafe &= ~(zeros & zeroOperand);
++            else
++            {
++                const __m128i exp = _mm_srli_epi32(_mm_and_si128(_mm_castps_si128(r), _mm_set1_epi32(0x7F800000)), 23);
++                const int denormal = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(exp, _mm_setzero_si128()))) & ~zeros;
++                unsafe &= ~(zeroOperand & ~denormal);
++            }
++            if (unsafe)
++                return false;
++            const int signs = _mm_movemask_ps(r) & laneMask;
++            if constexpr (Dead)
++            {
++                dsk |= (zeros || productZeros ? 0x1u : 0u) | (signs || productSigns ? 0x2u : 0u);
++            }
++            else
++            {
++                if (fc >= Vu::kMaxFlagEntries)
++                    ringFull(vu, cyc, pc, fh, fc);
++                if (fc < Vu::kMaxFlagEntries)
++                {
++                    Vu::FlagPipelineEntry value;
++                    value.readyCycle = cyc + Vu::kFmacLatency;
++                    value.issueCycle = cyc;
++                    value.mac = static_cast<uint32_t>(kReverse4[zeros]) | (static_cast<uint32_t>(kReverse4[signs]) << 4);
++                    value.status = (zeros ? 0x1u : 0u) | (signs ? 0x2u : 0u);
++                    value.extraSticky = (productSigns ? 0x2u : 0u) | (productZeros ? 0x1u : 0u) | dsk;
++                    value.clip = 0u;
++                    value.valid = true;
++                    value.writesMac = true;
++                    value.writesStatus = true;
++                    value.writesSticky = false;
++                    value.writesClip = false;
++                    vu.m_flagPipeline[(fh + fc) % Vu::kMaxFlagEntries] = value;
++                    ++fc;
++                    dsk = 0u;
++                }
++            }
++            result = r;
++            return true;
++        }
++    }
++
++    // ---- A07F-R4 deferred flag materialisation (reports/FLAG_EQUIVALENCE_CONTRACT.md, section 5)
++    // The deferred entry of a region-internal block's last FMAC: the values fmac<I,false> would write, held in
++    // locals (pend/pmac/pst/pxs/pcy/ppc). flagPush writes it into the ring (same fields, same ring-full handling as
++    // fmac<I,false> at its issue cycle); the generated code calls it before any interpreter call, bridge,
++    // non-absorbing block and region exit, so the ring order (issue order) is unchanged. An absorbing successor
++    // block folds it into dsk (exactly what fmac<I,true> would have done) before its first FMAC.
++    static PS2X_VU1_INLINE void flagPush(Vu &vu, uint64_t cyc, uint32_t pc, uint32_t mac, uint32_t st, uint32_t xs,
++                                         uint32_t &fh, uint32_t &fc)
++    {
++        if (fc >= Vu::kMaxFlagEntries)
++            ringFull(vu, cyc, pc, fh, fc);
++        if (fc < Vu::kMaxFlagEntries)
++        {
++            Vu::FlagPipelineEntry value;
++            value.readyCycle = cyc + Vu::kFmacLatency;
++            value.issueCycle = cyc;
++            value.mac = mac;
++            value.status = st;
++            value.extraSticky = xs;
++            value.clip = 0u;
++            value.valid = true;
++            value.writesMac = true;
++            value.writesStatus = true;
++            value.writesSticky = false;
++            value.writesClip = false;
++            vu.m_flagPipeline[(fh + fc) % Vu::kMaxFlagEntries] = value;
++            ++fc;
++        }
++    }
++    // OBS builds only: the ring as it would be with the deferred entry pushed (without consuming it).
++    static PS2X_VU1_INLINE void flagPeek(Vu &vu, uint64_t cyc, uint32_t mac, uint32_t st, uint32_t xs, uint32_t fh,
++                                         uint32_t fc)
++    {
++        if (fc < Vu::kMaxFlagEntries)
++        {
++            uint32_t fh2 = fh, fc2 = fc;
++            flagPush(vu, cyc, 0u, mac, st, xs, fh2, fc2);
++            vu.m_flagHead = fh2;
++            vu.m_flagCount = fc2;
++        }
++    }
++    template <uint32_t I>
++    static PS2X_VU1_INLINE bool fmacDefer(Vu &vu, __m128 vsRaw, __m128 vsN, __m128 vtRaw, __m128 vtN, __m128 accN,
++                                          uint64_t cyc, uint32_t &dsk, __m128 &result, bool &pend, uint32_t &pmac,
++                                          uint32_t &pst, uint32_t &pxs, uint64_t &pcy)
++    {
++        using namespace vu1fast;
++        constexpr uint32_t op = I & 0x3Fu;
++        constexpr bool toAcc = op >= 0x3Cu;
++        constexpr uint32_t special = (I & 3u) | ((I >> 4) & 0x7Cu);
++        constexpr FastOp fop = kFastOps[toAcc ? special : op];
++        static_assert(fop.kind != FastNone, "not a fast FMAC op");
++        constexpr uint8_t d = dest(I);
++        static_assert(d != 0u, "deferred entries are status-writing FMACs");
++        constexpr bool productSum = fop.kind == FastMadd || fop.kind == FastMsub;
++        int minExp = 1;
++        if constexpr (productSum)
++        {
++            if (productOperandsTooLarge(vu, vsRaw, vtRaw))
++                return false;
++            minExp = 26;
++        }
++        const __m128 vs = vsN;
++        __m128 x;
++        if constexpr (fop.src == SrcBc)
++            x = splat<static_cast<int>(op & 3u)>(vtN);
++        else if constexpr (fop.src == SrcQ)
++            x = normalize4(_mm_set1_ps(vu.m_state.q));
++        else if constexpr (fop.src == SrcI)
++            x = normalize4(_mm_set1_ps(vu.m_state.i));
++        else
++            x = vtN;
++        constexpr int laneMask = kReverse4[d];
++        const int zeroOperand = (fop.kind == FastMul || productSum) ? ((zeroLanes(vs) | zeroLanes(x)) & laneMask) : 0;
++        __m128 r;
++        int productSigns = 0;
++        int productZeros = 0;
++        if constexpr (fop.kind == FastAdd)
++            r = _mm_add_ps(vs, x);
++        else if constexpr (fop.kind == FastSub)
++            r = _mm_sub_ps(vs, x);
++        else if constexpr (fop.kind == FastMul)
++            r = _mm_mul_ps(vs, x);
++        else
++        {
++            const __m128 product = _mm_mul_ps(vs, x);
++            if (unsafeLanes(product, 1) & laneMask & ~zeroOperand)
++                return false;
++            productSigns = _mm_movemask_ps(product) & laneMask;
++            productZeros = zeroOperand;
++            r = fop.kind == FastMadd ? _mm_add_ps(accN, product) : _mm_sub_ps(accN, product);
++        }
++        const int zeros = zeroLanes(r) & laneMask;
++        int unsafe = unsafeLanes(r, minExp) & laneMask;
++        if constexpr (fop.kind == FastAdd || fop.kind == FastSub)
++            unsafe &= ~zeros;
++        else if constexpr (fop.kind == FastMul)
++            unsafe &= ~(zeros & zeroOperand);
++        else
++        {
++            const __m128i exp = _mm_srli_epi32(_mm_and_si128(_mm_castps_si128(r), _mm_set1_epi32(0x7F800000)), 23);
++            const int denormal = _mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(exp, _mm_setzero_si128()))) & ~zeros;
++            unsafe &= ~(zeroOperand & ~denormal);
++        }
++        if (unsafe)
++            return false;
++        const int signs = _mm_movemask_ps(r) & laneMask;
++        pmac = static_cast<uint32_t>(kReverse4[zeros]) | (static_cast<uint32_t>(kReverse4[signs]) << 4);
++        pst = (zeros ? 0x1u : 0x0u) | (signs ? 0x2u : 0x0u);
++        pxs = (productSigns ? 0x2u : 0u) | (productZeros ? 0x1u : 0u) | dsk;
++        pcy = cyc;
++        pend = true;
++        dsk = 0u;
++        result = r;
++        return true;
++    }
++
++    // VU1FastOps::simple on values: MAX/MINI (bc, i, full), ITOF*, FTOI*, ABS. 'result' holds the operation's
++    // value in every lane; the caller blends the written lanes. Only instantiated for those forms.
++    template <uint32_t I>
++    static PS2X_VU1_INLINE __m128 simple(const Vu &vu, __m128 vsRaw, __m128 vsN, __m128 vtN)
++    {
++        using namespace vu1fast;
++        constexpr uint32_t op = I & 0x3Fu;
++        constexpr bool special4 = op >= 0x3Cu;
++        constexpr uint32_t special = (I & 3u) | ((I >> 4) & 0x7Cu);
++        if constexpr (!special4)
++        {
++            constexpr bool isMax = (op >= 0x10u && op <= 0x13u) || op == 0x1Du || op == 0x2Bu;
++            constexpr bool isMin = (op >= 0x14u && op <= 0x17u) || op == 0x1Fu || op == 0x2Fu;
++            static_assert(isMax || isMin, "not a simple op");
++            const __m128 vs = vsN;
++            __m128 x;
++            if constexpr (op <= 0x17u)
++                x = splat<static_cast<int>(op & 3u)>(vtN);
++            else if constexpr (op == 0x1Du || op == 0x1Fu)
++                x = normalize4(_mm_set1_ps(vu.m_state.i));
++            else
++                x = vtN;
++            if constexpr (isMax)
++                return _mm_max_ps(vs, x);
++            else
++                return _mm_min_ps(vs, x);
++        }
++        else if constexpr (special >= 0x10u && special <= 0x13u) // ITOF0/4/12/15
++        {
++            __m128 value = _mm_cvtepi32_ps(_mm_castps_si128(vsRaw));
++            if constexpr (special != 0x10u)
++                value = _mm_mul_ps(value, _mm_set1_ps(kIntInvScale[special & 3u]));
++            return value;
++        }
++        else if constexpr (special >= 0x14u && special <= 0x17u) // FTOI0/4/12/15
++        {
++            const __m128 scaled = _mm_mul_ps(vsN, _mm_set1_ps(kIntScale[special & 3u]));
++            const __m128i truncated = _mm_cvttps_epi32(scaled);
++            const __m128i positiveOverflow = _mm_castps_si128(_mm_cmpge_ps(scaled, _mm_set1_ps(2147483648.0f)));
++            return _mm_castsi128_ps(_mm_xor_si128(truncated, positiveOverflow));
++        }
++        else
++        {
++            static_assert(special == 0x1Du, "not a simple op");
++            return _mm_andnot_ps(_mm_set1_ps(-0.0f), vsN);
++        }
++    }
++
++    // ---- scheduler interaction (cold paths; locals are synchronised by the generated code around them)
++
++    static __attribute__((noinline)) void xgkickStep(Vu &vu, uint64_t from, uint64_t to)
++    {
++        vu.m_cycle = from;
++        vu.advanceTo(to);
++    }
++    // A07F-R3 dynamic-pair bridge: runScheduled's stall before a dynamic pair (advanceTo(readyCycle)), from the
++    // region clock 'from'. Only VF/VI/ACC readiness decides the stall of a bridged pair (no FDIV/EFU/XGKICK use), and
++    // with idle write pipelines advanceTo cannot change that readiness, so one computation of readyCycle suffices.
++    static __attribute__((noinline)) void stall(Vu &vu, uint64_t from, uint64_t to)
++    {
++        vu.m_cycle = from;
++        vu.advanceTo(to);
++    }
++    // VU1FastOps::step between two pairs, from the scheduler clock at the previous pair (cold: only taken while an
++    // XGKICK is active or a pipeline deadline is due; otherwise only the clock moves, which the region keeps).
++    static __attribute__((noinline)) void step(Vu &vu, uint64_t from, uint64_t to)
++    {
++        vu.m_cycle = from;
++        if (vu.m_xgkick.active)
++            vu.advanceTo(to);
++        else
++            vu.m_cycle = to;
++        if (vu.m_cycle >= vu.m_nextCommit)
++            vu.commitReadyPipelines();
++    }
++    // finishStaticBlock's advanceOneCycle, landing at 'to' (= last pair cycle + 1).
++    static __attribute__((noinline)) void blockEnd(Vu &vu, uint64_t to)
++    {
++        vu.m_cycle = to;
++        vu.m_state.cycles = to;
++        if (vu.m_cycle >= vu.m_nextCommit)
++            vu.commitReadyPipelines();
++        if (vu.m_xgkick.active)
++            vu.progressXgkick();
++    }
++    static __attribute__((noinline)) void commit(Vu &vu, uint64_t cyc)
++    {
++        vu.m_cycle = cyc;
++        vu.commitReadyPipelines();
++    }
++    static __attribute__((noinline)) void blockEndXgkick(Vu &vu, uint64_t cyc)
++    {
++        vu.m_cycle = cyc;
++        vu.progressXgkick();
++    }
++};
++
++// Test-only observation hook (A07F_REGION_OBSERVE builds): called at every block a region completes, with the
++// interpreter state fully materialised, so a harness can hash exactly what it hashes after an F block returns.
++inline void (*g_a07fRegionObserve)(VU1Interpreter &vu, uint64_t key, bool ended) = nullptr;
++// Test-only (A07F_REGION_OBSERVE builds): the observation harness suspends regions during its unsliced warm-up
++// run, so that F's scheduler builds (and the harness wraps) the same static blocks it builds for F.
++inline bool g_a07fRegionObserveSuspend = false;
 +
 +#endif
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
@@ -15032,7 +15541,7 @@ index 8590f14..74d3b78 100644
      return true;
  }
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index 45cb9d2..d4d2a6a 100644
+index 45cb9d2..4dafc51 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -1,3 +1,8 @@
@@ -16157,7 +16666,7 @@ index 45cb9d2..d4d2a6a 100644
 +                                     ps2_profile::Scope vuScope(ps2_profile::Vu1Exec);
 +                                     const uint64_t cyclesBefore = m_vu1.state().cycles;
 +                                     const uint32_t statPc = startPC;
-+                                     const auto hostStart = std::chrono::steady_clock::now();
++                                     const auto hostStart = ps2_profile::g_enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                                       m_vu1.execute(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
                                                     m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
                                                     m_gs, &m_memory, startPC, top, itop, 65536);
@@ -16166,7 +16675,7 @@ index 45cb9d2..d4d2a6a 100644
 -                                         (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
 -                                         (m_vu1.state().stoppedByT ? 0x0400u : 0u); });
 -    m_memory.setVu1MscntCallback([this](uint32_t top, uint32_t itop)
-+                                     recordVu1Call(statPc, m_vu1.state().cycles - cyclesBefore,
++                                     if (ps2_profile::g_enabled) recordVu1Call(statPc, m_vu1.state().cycles - cyclesBefore,
 +                                                   static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 +                                                       std::chrono::steady_clock::now() - hostStart).count()),
 +                                                   m_vu1.state(), 65536);
@@ -16211,7 +16720,7 @@ index 45cb9d2..d4d2a6a 100644
 +                                     ps2_profile::Scope vuScope(ps2_profile::Vu1Exec);
 +                                     const uint64_t cyclesBefore = m_vu1.state().cycles;
 +                                     const uint32_t statPc = 0x8000u | (m_vu1.state().pc & 0x7fffu);
-+                                     const auto hostStart = std::chrono::steady_clock::now();
++                                     const auto hostStart = ps2_profile::g_enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                                       m_vu1.resume(m_memory.getVU1Code(), PS2_VU1_CODE_SIZE,
                                                    m_memory.getVU1Data(), PS2_VU1_DATA_SIZE,
                                                    m_gs, &m_memory, top, itop, 65536);
@@ -16219,7 +16728,7 @@ index 45cb9d2..d4d2a6a 100644
 -                                         (cpuContext->vu0_vpu_stat & ~0x0600u) |
 -                                         (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
 -                                         (m_vu1.state().stoppedByT ? 0x0400u : 0u); });
-+                                     recordVu1Call(statPc, m_vu1.state().cycles - cyclesBefore,
++                                     if (ps2_profile::g_enabled) recordVu1Call(statPc, m_vu1.state().cycles - cyclesBefore,
 +                                                   static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 +                                                       std::chrono::steady_clock::now() - hostStart).count()),
 +                                                   m_vu1.state(), 65536);
@@ -17022,7 +17531,7 @@ index f872edd..52e6456 100644
                  const uint8_t *srcBase = data + pos;
                  uint32_t srcIndex = 0u;
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
-index f19e281..5bdfff9 100644
+index f19e281..18d2e0c 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 +++ b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 @@ -1,16 +1,25 @@
@@ -17458,15 +17967,15 @@ index f19e281..5bdfff9 100644
 +    m_state.status = status;
 +    m_state.clip = clip;
 +}
-+
+ 
+-    if (m_fdiv.valid && m_fdiv.readyCycle <= m_cycle)
 +void VU1Interpreter::commitReadyPipelines()
 +{
 +    // One pass: commit what is ready and track the earliest pending deadline
 +    // (this runs almost every VU cycle, so a second scan was a large cost).
 +    uint64_t next = ~0ull;
 +    const uint64_t now = m_cycle;
- 
--    if (m_fdiv.valid && m_fdiv.readyCycle <= m_cycle)
++
 +
 +    if (m_fdiv.valid)
      {
@@ -17924,13 +18433,25 @@ index f19e281..5bdfff9 100644
      }
  }
  
-@@ -1534,9 +1760,11 @@ VU1Interpreter::DecodedInstructionPair VU1Interpreter::decodeInstructionPair(con
+@@ -1531,12 +1757,23 @@ VU1Interpreter::DecodedInstructionPair VU1Interpreter::decodeInstructionPair(con
+     return decoded;
+ }
+ 
++namespace
++{
++    std::atomic<uint64_t> g_vu1CodeIdentity{0}; // A07F-R2: source of VU1Interpreter::m_codeIdentity
++}
++
  void VU1Interpreter::rebuildDecodedCodeCache(const uint8_t *vuCode, uint32_t codeSize,
                                               const PS2Memory *memory, uint64_t generation)
  {
 -    const uint32_t pairCount = std::min<uint32_t>(codeSize / 8u, kMaxDecodedPairs);
 -    for (uint32_t i = 0; i < pairCount; ++i)
 -        m_decodedCodeCache[i] = decodeInstructionPair(vuCode, i * 8u);
++    {
++        const uint64_t id = g_vu1CodeIdentity.fetch_add(1, std::memory_order_relaxed) + 1u;
++        m_codeIdentity = (id != 0u && id < (1ull << 63)) ? id : 0u; // exhausted: 0 disables identity caches
++    }
 +    if (++m_decodeEpoch == 0u)
 +    {
 +        m_pairEpoch.fill(0u);
@@ -17939,7 +18460,7 @@ index f19e281..5bdfff9 100644
  
      m_cachedVuCode = vuCode;
      m_cachedMemory = memory;
-@@ -1545,17 +1773,17 @@ void VU1Interpreter::rebuildDecodedCodeCache(const uint8_t *vuCode, uint32_t cod
+@@ -1545,17 +1782,17 @@ void VU1Interpreter::rebuildDecodedCodeCache(const uint8_t *vuCode, uint32_t cod
      m_decodedCodeCacheValid = true;
  }
  
@@ -17960,7 +18481,7 @@ index f19e281..5bdfff9 100644
  
      const uint64_t generation = m_unit == Unit::VU1 ? memory->getVU1CodeGeneration() : memory->getVU0CodeGeneration();
      if (!m_decodedCodeCacheValid ||
-@@ -1567,8 +1795,13 @@ VU1Interpreter::DecodedInstructionPair VU1Interpreter::getDecodedInstructionPair
+@@ -1567,8 +1804,13 @@ VU1Interpreter::DecodedInstructionPair VU1Interpreter::getDecodedInstructionPair
          rebuildDecodedCodeCache(vuCode, codeSize, memory, generation);
      }
      const uint32_t pairIndex = pc / 8u;
@@ -17976,7 +18497,7 @@ index f19e281..5bdfff9 100644
      return m_decodedCodeCache[pairIndex];
  }
  
-@@ -1589,6 +1822,15 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
+@@ -1589,6 +1831,15 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
                               GS &gs, PS2Memory *memory,
                               uint32_t startPC, uint32_t top, uint32_t itop,
                               uint32_t maxCycles)
@@ -17992,7 +18513,7 @@ index f19e281..5bdfff9 100644
  {
      resetScheduler();
      m_state.pc = startPC & microAddressMask();
-@@ -1605,46 +1847,890 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
+@@ -1605,46 +1856,904 @@ void VU1Interpreter::execute(uint8_t *vuCode, uint32_t codeSize,
      m_state.vf[0][1] = 0.0f;
      m_state.vf[0][2] = 0.0f;
      m_state.vf[0][3] = 1.0f;
@@ -18123,8 +18644,8 @@ index f19e281..5bdfff9 100644
 +        m_pendingHaltT = tHalt;
 +    }
 +    return ended;
- }
- 
++}
++
 +
 +
 +namespace
@@ -18168,8 +18689,8 @@ index f19e281..5bdfff9 100644
 +{
 +    for (size_t i = 0; i < count; ++i)
 +        compiledBlocks()[entries[i].key] = entries[i].fn;
-+}
-+
+ }
+ 
 +template void VU1Interpreter::registerBlocksForAbi(const CompiledBlockEntry *, size_t,
 +                                                 decltype(VU1Interpreter::blockAbi()));
 +
@@ -18485,6 +19006,18 @@ index f19e281..5bdfff9 100644
 +    inline void bumpCounter(std::atomic<uint64_t> &c)
 +    {
 +        c.store(c.load(std::memory_order_relaxed) + 1u, std::memory_order_relaxed);
++    }
++}
++
++// A07F: the native blocks a region ran after its first (the first went through runStaticBlock), with the same
++// accounting runStaticBlock applies to each native block.
++void VU1Interpreter::noteRegionBlocks(uint32_t blocks, uint32_t pairs)
++{
++    g_vu1NativeBlockRuns.store(g_vu1NativeBlockRuns.load(std::memory_order_relaxed) + blocks, std::memory_order_relaxed);
++    if (m_regionReplay)
++    {
++        m_regionReplay->blocks += blocks;
++        m_regionReplay->blockPairs += pairs;
 +    }
 +}
 +
@@ -18830,6 +19363,8 @@ index f19e281..5bdfff9 100644
 +                                 const uint16_t *regionEnds)
 +{
 +    bool programEnded = false;
++    m_regionBudgetEnd = budgetEnd; // A07F: read by multi-block regions at internal block boundaries
++    m_regionReplay = replay;
 +    const bool staticPath = staticBlocks && fastWrites && m_unit == Unit::VU1;
 +    if (staticPath && m_staticBlocks.size() != kMaxDecodedPairs)
 +        m_staticBlocks.resize(kMaxDecodedPairs);
@@ -18890,7 +19425,7 @@ index f19e281..5bdfff9 100644
  
          uint64_t readyCycle = calculatePairReadyCycle(decoded);
          while (readyCycle > m_cycle)
-@@ -1660,6 +2746,12 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1660,6 +2769,12 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          if (m_cycle >= budgetEnd)
              break;
  
@@ -18903,7 +19438,7 @@ index f19e281..5bdfff9 100644
          uint8_t writtenVi = 0u;
          int32_t oldVi = 0;
          for (uint32_t reg = 1; reg < 16u; ++reg)
-@@ -1766,73 +2858,14 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
+@@ -1766,73 +2881,14 @@ void VU1Interpreter::run(uint8_t *vuCode, uint32_t codeSize,
          markPairWrites(decoded);
          if (writtenVi != 0u && decoded.lowerUsage.delaysNextBranchRead)
              recordViWriteForBranch(writtenVi, oldVi);
