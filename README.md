@@ -22,6 +22,9 @@ the original port developed by
 and a clean-system installation with the standard Windows launcher still
 need validation.
 
+**Vulkan is the primary focus of ongoing graphics and performance development.**
+OpenGL and CPU rendering remain available as alternatives.
+
 [Getting Started](#getting-started) ·
 [Screenshots](#screenshots) ·
 [Features](#features) ·
@@ -37,11 +40,26 @@ need validation.
 - Windows 10 or 11 (64-bit)
 - AVX2-capable processor
 - Approximately 10 GB of available storage
-- For the OpenGL renderer, an OpenGL 4.5-compatible GPU with fragment shader interlock
+### Graphics Requirements
 
-A CPU renderer is available for systems without compatible graphics hardware.
+| Renderer | Requirements | Status |
+|---|---|---|
+| Vulkan (paraLLEl-GS) | Compatible Vulkan GPU and driver | Primary development focus; experimental |
+| OpenGL | OpenGL 4.5 with fragment shader interlock | Alternative renderer; limited recent validation |
+| CPU | AVX2-capable processor | Software rendering fallback |
 
-### Installation
+Vulkan gameplay has been validated on an NVIDIA RTX 4090 under Windows 11.
+Broader GPU and driver compatibility remains unverified.
+
+Recent graphics accuracy and performance improvements have primarily
+been validated using Vulkan. OpenGL may exhibit performance limitations
+and graphical issues not observed in the tested Vulkan builds.
+
+### Standard Windows Launcher Installation
+
+The standard Windows launcher currently builds the OpenGL and CPU
+renderers. For the Vulkan development build, follow the separate
+instructions below.
 
 1. [Download the project ZIP](https://github.com/gwencrow/xenosaga-recomp/archive/refs/heads/master.zip) and extract it.
 2. Open [`Xenosaga Launcher.bat`](Xenosaga%20Launcher.bat).
@@ -57,14 +75,17 @@ VU1 routines recorded during play. You can repeat it as you explore new areas.
 If the Windows build tools fail to install, see the
 [alternative WSL2 build guide](docs/BUILD_WSL.md).
 
-### Optional Vulkan renderer
+### Vulkan Renderer (Primary Development Focus)
 
-The experimental Vulkan renderer uses paraLLEl-GS and supports up to 2×
-internal resolution with additional antialiasing modes. The standard launcher
-build includes OpenGL and CPU renderers. Build Vulkan separately through
-the WSL2 workflow. Gameplay validation covers
-one Windows 11 system with an NVIDIA RTX 4090. See the
-[Vulkan renderer guide](docs/VULKAN.md).
+The experimental Vulkan renderer uses paraLLEl-GS and is the primary
+target for ongoing graphics accuracy and performance improvements.
+It supports up to 2× internal resolution with additional antialiasing modes.
+
+Vulkan currently requires a separate build through the WSL2 workflow.
+Integration into the standard Windows launcher is planned.
+
+See the [Vulkan renderer guide](docs/VULKAN.md) for build instructions,
+configuration and compatibility details.
 
 ## Screenshots
 
@@ -84,7 +105,8 @@ one Windows 11 system with an NVIDIA RTX 4090. See the
 ## Features
 
 - Native Windows x64 execution with integrated VU1 performance improvements
-- Higher-resolution rendering with OpenGL and an experimental Vulkan option
+- High-resolution Vulkan rendering through paraLLEl-GS (experimental)
+- Alternative OpenGL and CPU renderers
 - Fullscreen and experimental widescreen support
 - Keyboard and controller support
 - Optional battle fast-forward and gameplay settings
@@ -116,6 +138,9 @@ Intel Core i9-13900K and NVIDIA RTX 4090 with Windows 11, Vulkan at
 1024×896 with X16 antialiasing, eight graphics workers and audio enabled.
 The cutscene remained below 30 FPS. Sustained 30 FPS across the game
 remains unverified.
+
+These results apply to the tested Vulkan builds. Equivalent performance
+has not been established for the current OpenGL renderer.
 
 ### Earlier comparisons
 
