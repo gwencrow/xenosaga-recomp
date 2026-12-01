@@ -52,9 +52,9 @@ patched paraLLEl-GS checkout.
 Use the following command from a native Windows Python environment
 to inspect the supported arguments:
 
-\`\`\`text
+```text
 python tools/build_from_iso.py --help
-\`\`\`
+```
 
 The existing MSYS2 launcher and WSL2 cross-compilation workflows
 remain available. Automated portable dependency provisioning,
