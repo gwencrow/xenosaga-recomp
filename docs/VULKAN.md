@@ -14,11 +14,31 @@ The OpenGL and CPU renderers remain available. Use them as references when diagn
 | Performance | Demanding areas, including the tested Woglinde cutscene window, can run below 30 FPS. Sustained 30 FPS across the game remains unverified. |
 | Other GPUs and drivers (AMD, Intel, older NVIDIA) | untested |
 | Linux gameplay | not a target; the host test suites run on Linux with llvmpipe |
-| Launcher build | does not include the renderer yet (build it with the WSL2 workflow) |
+| Native Windows build | Portable build backend validated in [PR #57](https://github.com/gwencrow/xenosaga-recomp/pull/57); requires explicitly configured tools and dependencies |
+| Standard Windows launcher | Vulkan integration remains in development; the WSL2 build workflow remains available |
 
 The Woglinde EXIT and EVS markers were visible in attended Vulkan testing after the SIF RPC stack fix.
 Character shadows in tested Vulkan scenes were free of the vertical streaking seen with OpenGL.
 Cutscene audio synchronization, frame pacing and other [known issues](../README.md#known-issues) remain open.
+
+## Build workflows
+
+Two development workflows are available:
+
+- The [WSL2 build workflow](BUILD_WSL.md), which cross-compiles
+  the Windows runtime.
+- The portable native Windows backend introduced in
+  [PR #57](https://github.com/gwencrow/xenosaga-recomp/pull/57).
+  This backend supports Vulkan through explicitly configured native
+  tools and pinned dependency source trees, without requiring MSYS2
+  or WSL cross-compilation.
+
+The native backend is a developer-facing capability. Automated
+dependency provisioning and player-facing launcher integration
+remain in development.
+
+See the [development guide](DEVELOPMENT.md#portable-native-windows-build)
+for the native backend entry point.
 
 ## Settings
 

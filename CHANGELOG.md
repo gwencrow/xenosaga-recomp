@@ -47,6 +47,17 @@ Notable changes to Xenosaga Episode I: Recompiled are recorded here. This projec
 
 ### Build and testing
 
+- Added a portable native Windows x64 build backend with support for
+  Vulkan, OpenGL and CPU rendering ([PR #57](https://github.com/gwencrow/xenosaga-recomp/pull/57)).
+  Native compilation no longer requires MSYS2 or WSL when using the
+  explicitly configured portable toolchain.
+- Added native executable and DLL dependency validation, runtime
+  revision verification and portable build-cache safeguards.
+- Passed 33 Python regression tests and 32 native runtime qualification
+  cases. Native Windows ISO-to-game compilation and attended Vulkan
+  gameplay were successfully tested on an NVIDIA RTX 4090.
+- Documented the mandatory game-free distribution policy for future
+  installer and RecompLauncher integration.
 - Added pinned paraLLEl-GS dependency acquisition and optional Vulkan compilation through the WSL2 build workflow.
 - Added regression suites for GIF ingress, Vulkan device integration, display, shutdown, rendering paths, capture and replay.
 - Added reproducible synthetic fixture generators.
@@ -60,7 +71,9 @@ Notable changes to Xenosaga Episode I: Recompiled are recorded here. This projec
 - Remaining graphical artifacts in tested Vulkan builds include a small line beside the title menu and Woglinde
   holographic terminal overflow and flicker.
 - Vulkan currently supports up to genuine 2x internal resolution.
-- The standard Windows launcher build does not yet include Vulkan.
+- The portable native Windows backend supports Vulkan, but automated
+  dependency provisioning and integration into the standard Windows
+  launcher remain under development.
 - Broader gameplay and full-game compatibility testing remain necessary.
 
 ## 2026-11-26
