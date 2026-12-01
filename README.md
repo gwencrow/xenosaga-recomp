@@ -122,6 +122,19 @@ configuration and compatibility details.
 - Restored missing environmental indicators in the Woglinde.
 - Improved character shadow rendering in tested Vulkan scenes.
 
+### Current development focus
+
+Development is currently focused on further runtime performance
+improvements and a simpler installation experience.
+
+Native Windows Vulkan compilation has been successfully tested.
+Work toward streamlined installation and RecompLauncher integration
+is ongoing, alongside validation of additional VU1 performance
+improvements.
+
+Audio synchronization, frame pacing and broader gameplay compatibility
+remain important priorities.
+
 ## Performance
 
 [PR #48](https://github.com/gwencrow/xenosaga-recomp/pull/48) integrated

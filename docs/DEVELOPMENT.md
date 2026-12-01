@@ -33,6 +33,37 @@ Xenosaga Episode I Recompiled uses PS2Recomp to translate the USA release
 - paraLLEl-GS changes go into `patches/parallel-gs.patch` against the pinned
   revision in `tools/setup_parallel_gs.sh`. Keep them minimal and upstreamable.
 
+## Portable native Windows build
+
+The portable build backend introduced in
+[PR #57](https://github.com/gwencrow/xenosaga-recomp/pull/57)
+supports native Windows x64 compilation with Vulkan, OpenGL and CPU
+rendering without requiring MSYS2 or WSL.
+
+The backend is available through `tools/build_from_iso.py` using
+`--toolchain portable`. Vulkan compilation is enabled with
+`--enable-vulkan`.
+
+The portable workflow requires explicitly configured native tools,
+an FFmpeg development prefix, the pinned PS2Recomp checkout,
+reviewed dependency source trees and, for Vulkan, the pinned and
+patched paraLLEl-GS checkout.
+
+Use the following command from a native Windows Python environment
+to inspect the supported arguments:
+
+```text
+python tools/build_from_iso.py --help
+```
+
+The existing MSYS2 launcher and WSL2 cross-compilation workflows
+remain available. Automated portable dependency provisioning,
+clean-system installation and managed launcher integration remain
+under development.
+
+Follow the [distribution policy](DISTRIBUTION.md) when handling
+dependencies, generated game files and build outputs.
+
 ## Code map
 
 | Area | Entry points |
