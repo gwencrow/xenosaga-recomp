@@ -1,0 +1,125 @@
+diff --git a/ps2xRuntime/tools/vu1_replay.cpp b/ps2xRuntime/tools/vu1_replay.cpp
+index 9af84dbbdf5c16fa3c3c2e3f6d32eaf4127c77ee..aac57e3421bc6581f70959bf4c4746a0ddab1e8d 100644
+--- a/ps2xRuntime/tools/vu1_replay.cpp
++++ b/ps2xRuntime/tools/vu1_replay.cpp
+@@ -152,6 +152,30 @@ int main(int argc, char **argv)
+         return 1;
+     }
+ 
++    const char *request = std::getenv("VU_REPLAY_REQUIRE");
++    const std::string required = request ? request : "";
++    const auto isSetting = [](const char *name, const char *expected) {
++        const char *value = std::getenv(name);
++        return value && std::strcmp(value, expected) == 0;
++    };
++    if (request)
++    {
++        const bool fast = required == "jit" || required == "decoded";
++        const bool native = required == "blocks" || required == "regions";
++        if ((!fast && !native && required != "interpreter") ||
++            !isSetting("VU_REPLAY_NATIVE_CMP", "1") ||
++            !isSetting("PS2X_VU_FAST", fast ? "1" : "0") ||
++            !isSetting("PS2X_VU_JIT", required == "jit" ? "1" : "0") ||
++            !isSetting("PS2X_VU1_NATIVE", native ? "1" : "0") ||
++            !isSetting("PS2X_VU1_REGIONS", required == "regions" ? "1" : "0") ||
++            !isSetting("PS2X_VU1_PROGRAMS", "0") ||
++            (fast && (!isSetting("PS2X_VU_STATS", "1") || !isSetting("PS2X_VU_JIT_VERIFY", "0"))))
++        {
++            std::fprintf(stderr, "invalid execution-mode combination for %s\n", request);
++            return 2;
++        }
++    }
++
+     std::ifstream in(argv[1], std::ios::binary);
+     uint32_t header[4]{};
+     in.read(reinterpret_cast<char *>(header), sizeof(header));
+@@ -205,6 +229,12 @@ int main(int argc, char **argv)
+     std::printf("loaded %zu VU1 calls\n", records.size());
+     std::printf("registered programs=%zu blocks=%zu\n", vu1native::programCount(), VU1Interpreter::compiledBlockCount());
+ 
++    if ((required == "blocks" || required == "regions") && !VU1Interpreter::compiledBlockCount())
++    {
++        std::fprintf(stderr, "missing native registrations for %s\n", request);
++        return 2;
++    }
++
+     PS2Memory memory;
+     if (!memory.initialize())
+         return 1;
+@@ -287,6 +317,7 @@ int main(int argc, char **argv)
+             out.st = vu.state();
+         };
+         size_t bad = 0;
++        VU1Interpreter::ReplayDispatch total;
+         for (size_t i = 0; i < records.size(); ++i)
+         {
+             const Record &r = records[i];
+@@ -297,7 +328,10 @@ int main(int argc, char **argv)
+             stats.gifBytes += gifBytes;
+             stats.gifPackets += gifPackets;
+             runOne(r, false, b, reference);
+-            if (reference.programs || reference.blocks)
++            total.fastCalls += selected.fastCalls;
++            total.blocks += selected.blocks;
++            total.regionTailBlocks += selected.regionTailBlocks;
++            if (reference.programs || reference.blocks || reference.fastCalls)
+             {
+                 std::fprintf(stderr, "interpreter reference dispatched native code\n");
+                 return 1;
+@@ -308,6 +342,7 @@ int main(int argc, char **argv)
+             stats.dispatch.blockPairs += selected.blockPairs;
+             stats.dispatch.programs += selected.programs;
+             stats.dispatch.completedPrograms += selected.completedPrograms;
++            stats.dispatch.fastCalls += selected.fastCalls; // [A08C validation]
+             std::string why;
+             char tmp[160];
+             for (size_t q = 0; q < PS2_VU1_DATA_SIZE / 16 && why.size() < 300; ++q)
+@@ -384,15 +419,37 @@ int main(int argc, char **argv)
+             std::printf("compare kind=%u pc=%04x code=%016llx calls=%zu differences=%zu cycle_differences=%zu"
+                         " cycle_delta_min=%lld cycle_delta_max=%lld"
+                         " programs=%llu completed=%llu block_calls=%llu blocks=%llu block_pairs=%llu"
+-                        " gif_packets=%llu gif_bytes=%llu\n",
++                        " gif_packets=%llu gif_bytes=%llu fast_calls=%llu\n",
+                         kind, pc, (unsigned long long)hash, stats.compared, stats.differences, stats.cycleDifferences,
+                         (long long)stats.minCycleDelta, (long long)stats.maxCycleDelta,
+                         (unsigned long long)stats.dispatch.programs, (unsigned long long)stats.dispatch.completedPrograms,
+                         (unsigned long long)stats.blockCalls, (unsigned long long)stats.dispatch.blocks,
+                         (unsigned long long)stats.dispatch.blockPairs, (unsigned long long)stats.gifPackets,
+-                        (unsigned long long)stats.gifBytes);
++                        (unsigned long long)stats.gifBytes, (unsigned long long)stats.dispatch.fastCalls);
+         }
+         std::printf("native compare: %zu of %zu calls differ\n", bad, records.size());
++        const auto fastStats = VU1Interpreter::fastStats();
++        if (fastStats.enabled)
++            fastStats.print(stdout);
++        if (request)
++        {
++            const bool fast = required == "jit" || required == "decoded";
++            const bool native = required == "blocks" || required == "regions";
++            const bool covered =
++                (fast ? total.fastCalls == records.size() && fastStats.dispatches == records.size()
++                      : total.fastCalls == 0) &&
++                (native ? total.blocks != 0 : total.blocks == 0) &&
++                (required == "regions" ? total.regionTailBlocks != 0 : total.regionTailBlocks == 0) &&
++                (required == "jit" ? fastStats.blockRuns != 0 && fastStats.blockPairs != 0
++                                   : fastStats.blockRuns == 0) &&
++                (required != "decoded" || fastStats.decodedPairs != 0);
++            std::printf("execution coverage mode=%s fast_calls=%llu blocks=%llu region_tail_blocks=%llu result=%s\n",
++                        request, static_cast<unsigned long long>(total.fastCalls),
++                        static_cast<unsigned long long>(total.blocks),
++                        static_cast<unsigned long long>(total.regionTailBlocks), covered ? "PASS" : "FAIL");
++            if (!covered)
++                return 2;
++        }
+         return bad != 0;
+     }
+     uint64_t checksum = 0;
+@@ -522,5 +579,8 @@ int main(int argc, char **argv)
+     std::printf("gif packets/pass: %llu  gif bytes/pass: %llu\n", (unsigned long long)gifPackets,
+                 (unsigned long long)gifBytes);
+     std::printf("checksum: %016llx\n", (unsigned long long)checksum);
++    const auto fastStats = VU1Interpreter::fastStats();
++    if (fastStats.enabled)
++        fastStats.print(stdout);
+     return 0;
+ }
