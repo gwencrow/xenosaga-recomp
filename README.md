@@ -1,11 +1,20 @@
 # Xenosaga Episode I: Recompiled
 
+**If you're looking to play Xenosaga on PC, I recommend [Project Zohar](https://github.com/OpokXeno/project-zohar).** It supports all three episodes and includes graphical enhancements, quality-of-life features and mod support.
+
+I worked on this project for fun, to learn more about static recompilation and PS2 hardware, improve performance on modern PCs and help preserve one of my favorite games.
+
+With the release of Project Zohar, I've decided to end active development of this port. I'm keeping the repository available for anyone interested in PS2 recompilation, including the source code, tools, technical documentation and performance research.
+
+Feel free to use and build upon the project's work under the existing GPLv3 license. Third-party components retain their respective licenses.
+
+Thanks to everyone who contributed or helped with testing!
+
 <p align="center">
   <img src="docs/images/banner.png" alt="Xenosaga Episode I: Recompiled" width="100%">
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/development-active-blue" alt="Active development">
   <img src="https://img.shields.io/badge/platform-Windows_x64-blue" alt="Windows x64">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-green" alt="GPLv3"></a>
 </p>
@@ -22,18 +31,19 @@ Built using [PS2Recomp](https://github.com/ran-j/PS2Recomp) and continuing
 the original port developed by
 [BeyondNeteros](https://github.com/BeyondNeteros/xenosaga-recomp-FREE-TO-USE).
 
-**Status.** Tested early-game areas are playable. A full playthrough
-and a clean-system installation with the standard Windows launcher still
-need validation.
+**Status.** Tested early-game areas are playable. Full-game compatibility
+and a clean-system installation with the standard launcher remain unverified.
+Vulkan received most of the later graphics and performance testing. OpenGL
+and CPU rendering are also available.
 
-**Vulkan is the primary focus of ongoing graphics and performance development.**
-OpenGL and CPU rendering remain available as alternatives.
+The [research collection](research/README.md) preserves the experimental VU1
+work, launcher source and findings that may be useful to PS2Recomp developers.
 
 [Getting Started](#getting-started) ·
 [Screenshots](#screenshots) ·
 [Features](#features) ·
 [Performance](#performance) ·
-[Roadmap](#roadmap) ·
+[Project Status](#project-status) ·
 [Documentation](#documentation)
 
 ## Getting Started
@@ -44,12 +54,13 @@ OpenGL and CPU rendering remain available as alternatives.
 - Windows 10 or 11 (64-bit)
 - AVX2-capable processor
 - Approximately 10 GB of available storage
+
 ### Graphics Requirements
 
 | Renderer | Requirements | Status |
 |---|---|---|
-| Vulkan (paraLLEl-GS) | Compatible Vulkan GPU and driver | Primary development focus; experimental |
-| OpenGL | OpenGL 4.5 with fragment shader interlock | Alternative renderer; limited recent validation |
+| Vulkan (paraLLEl-GS) | Compatible Vulkan GPU and driver | Experimental; most recent graphics testing |
+| OpenGL | OpenGL 4.5 with fragment shader interlock | Alternative renderer with limited recent testing |
 | CPU | AVX2-capable processor | Software rendering fallback |
 
 Vulkan gameplay has been validated on an NVIDIA RTX 4090 under Windows 11.
@@ -79,15 +90,13 @@ VU1 routines recorded during play. You can repeat it as you explore new areas.
 If the Windows build tools fail to install, see the
 [alternative WSL2 build guide](docs/BUILD_WSL.md).
 
-### Vulkan Renderer (Primary Development Focus)
+### Experimental Vulkan Renderer
 
-The experimental Vulkan renderer uses paraLLEl-GS and is the primary
-target for ongoing graphics accuracy and performance improvements.
-It supports up to 2× internal resolution with additional antialiasing modes.
-
-A native Windows Vulkan build backend has been successfully tested.
-Integration into the standard Windows launcher and RecompLauncher
-remains in development. The WSL2 workflow remains available.
+The Vulkan renderer uses paraLLEl-GS and supports up to 2× internal
+resolution with additional antialiasing modes. The manual native Windows
+backend was tested, and the WSL2 workflow remains available. The standard
+launcher builds OpenGL and CPU. The standalone installer and RecompLauncher
+work are described in the [launcher guide](docs/LAUNCHER.md).
 
 See the [Vulkan renderer guide](docs/VULKAN.md) for build instructions,
 configuration and compatibility details.
@@ -117,23 +126,10 @@ configuration and compatibility details.
 - Optional battle fast-forward and gameplay settings
 - Built-in FPS counter and screenshot capture
 
-### Recent development highlights
+### Graphics fixes
 
 - Restored missing environmental indicators in the Woglinde.
 - Improved character shadow rendering in tested Vulkan scenes.
-
-### Current development focus
-
-Development is currently focused on further runtime performance
-improvements and a simpler installation experience.
-
-Native Windows Vulkan compilation has been successfully tested.
-Work toward streamlined installation and RecompLauncher integration
-is ongoing, alongside validation of additional VU1 performance
-improvements.
-
-Audio synchronization, frame pacing and broader gameplay compatibility
-remain important priorities.
 
 ## Performance
 
@@ -144,7 +140,7 @@ regions require a separate local generation step and explicit activation
 with `PS2X_VU1_REGIONS=1`. See the
 [VU1 region guide](docs/VU1_REGIONS.md).
 
-### Latest recorded Windows trials
+### Recorded Windows trials with VU1 regions
 
 | Tested window | Integrated experimental region build | Previous experimental region build |
 |---|---:|---:|
@@ -206,39 +202,15 @@ Graphics, audio and gameplay settings can be configured through
 - Limited hardware and full-game compatibility testing.
 
 See the [issue tracker](https://github.com/gwencrow/xenosaga-recomp/issues)
-for individual bugs, technical details and development progress.
+for individual bugs and technical discussion.
 
-## Roadmap
+## Project Status
 
-The long-term goal is a faithful, modern PC experience that retains the
-original game's identity while taking advantage of modern hardware.
-
-### Core Development
-
-Audio synchronization, runtime timing and frame pacing are the next
-major runtime priorities.
-
-- [x] Major native runtime performance improvements
-- [x] Experimental Vulkan renderer
-- [ ] [Audio synchronization, runtime timing and frame pacing](https://github.com/gwencrow/xenosaga-recomp/issues/5)
-- [ ] [Stable 30 FPS throughout the game](https://github.com/gwencrow/xenosaga-recomp/issues/6)
-- [ ] [Further graphics performance improvements](https://github.com/gwencrow/xenosaga-recomp/issues/7)
-- [ ] Graphics accuracy improvements
-- [ ] [Full-game compatibility testing](https://github.com/gwencrow/xenosaga-recomp/issues/16)
-
-### Planned Enhancements
-
-- [ ] [True widescreen support](https://github.com/gwencrow/xenosaga-recomp/issues/14)
-- [ ] [60 FPS and higher frame rates](https://github.com/gwencrow/xenosaga-recomp/issues/44)
-- [ ] [Japanese and English voice selection](https://github.com/gwencrow/xenosaga-recomp/issues/45)
-- [ ] [Configurable enhancements and graphics presets](https://github.com/gwencrow/xenosaga-recomp/issues/46)
-
-### Installation and Compatibility
-
-- [ ] [Improved installation experience](https://github.com/gwencrow/xenosaga-recomp/issues/8)
-- [ ] [Vulkan support in the standard launcher](https://github.com/gwencrow/xenosaga-recomp/issues/42)
-- [ ] [RecompLauncher integration](https://github.com/gwencrow/xenosaga-recomp/issues/54)
-- [ ] [Broader GPU and driver compatibility](https://github.com/gwencrow/xenosaga-recomp/issues/43)
+The port includes native VU1 blocks, opt-in register-local regions and an
+experimental Vulkan renderer. The separate C6 fast VU1 core, D2 whole-call
+experiment and RL02D standalone launcher are [research](research/README.md).
+The [project status record](docs/PROJECT_STATUS.md) describes the earlier
+roadmap, unfinished work and known defects.
 
 ## Documentation
 
@@ -246,6 +218,7 @@ major runtime priorities.
 
 - [WSL2 Build Guide](docs/BUILD_WSL.md)
 - [Vulkan Renderer](docs/VULKAN.md)
+- [Launcher and Installation](docs/LAUNCHER.md)
 
 ### Technical Documentation
 
@@ -256,10 +229,10 @@ major runtime priorities.
 
 ## Contributing
 
-Contributions, gameplay testing and bug reports are welcome.
+The source and contribution guide are available for anyone who wants to study or fork the port.
 
 - [Contribution Guide](CONTRIBUTING.md)
-- [Development Issues](https://github.com/gwencrow/xenosaga-recomp/issues)
+- [Issue Tracker](https://github.com/gwencrow/xenosaga-recomp/issues)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 
 When reporting an issue, please include your hardware, graphics settings,
@@ -270,7 +243,8 @@ proprietary game data.
 
 ## Credits
 
-- [BeyondNeteros](https://github.com/BeyondNeteros): Original port development
+- [BeyondNeteros](https://github.com/BeyondNeteros) developed the original port.
+- [dombom645](https://github.com/dombom645) contributed the original fast VU1 core, x64 JIT and whole-call VU1 implementations. Subsequent Xenosaga Recompiled work integrated and corrected those implementations and qualified the research builds.
 - [OpokXeno and contributors](https://github.com/OpokXeno/xsg-i-decomp): Xenosaga Episode I decompilation, technical documentation, and reverse-engineering research.
 - [Xenosaga Episode I Linux port](https://github.com/xenosagaport/xenosaga-ep1-port): Architectural reference for native VU1 execution research. No source code from this port was incorporated during the performance integration.
 - [PS2Recomp](https://github.com/ran-j/PS2Recomp): Recompilation framework

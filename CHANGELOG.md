@@ -1,8 +1,18 @@
 # Changelog
 
-Notable changes to Xenosaga Episode I: Recompiled are recorded here. This project is still in development and does not yet have a stable release.
+Notable changes to Xenosaga Episode I: Recompiled are recorded here.
 
-## Unreleased
+## Project closeout
+
+Active development has concluded. The [README](README.md) recommends Project Zohar for playing Xenosaga on PC.
+
+- The [research collection](research/README.md) preserves two C6 source patches for the fast VU1 core, x64 JIT and replay controls. Together they reconstruct the frozen C6 research tree.
+- The [whole-call notes](research/a08d-whole-call/README.md) record the D0–D2 design, directed testing, unresolved timing and compatibility questions, and the shared MPEG-2 symptom. The collection also includes the synthetic GS pressure fixture used during D2 qualification.
+- The [launcher research](research/recomplauncher/README.md) includes an RL02D source overlay for standalone preparation, dependency acquisition and Play. It carries an unresolved dependency inventory. Clean-system installation, distribution and catalog integration remained unfinished.
+- The research collection credits dombom645 for the original fast VU1 core, x64 JIT and whole-call work, and records the subsequent port integration, fixes and qualification.
+- The closeout changes publish source and documentation for reference. The runtime and launcher shipped by the repository retain their existing behavior.
+
+## Public development baseline before closeout
 
 ### VU1 performance
 
@@ -67,14 +77,14 @@ Notable changes to Xenosaga Episode I: Recompiled are recorded here. This projec
 
 - Vulkan gameplay has been validated on Windows 11 with an NVIDIA GeForce RTX 4090. Other GPU and driver configurations remain untested.
 - The tested Woglinde cutscene window remains below 30 FPS. Sustained 30 FPS across the game remains unverified.
-- Audio synchronization, runtime timing and frame pacing remain open and are the next runtime priorities.
+- Audio synchronization, runtime timing and frame pacing remained unresolved.
 - Remaining graphical artifacts in tested Vulkan builds include a small line beside the title menu and Woglinde
   holographic terminal overflow and flicker.
 - Vulkan currently supports up to genuine 2x internal resolution.
-- The portable native Windows backend supports Vulkan, but automated
-  dependency provisioning and integration into the standard Windows
-  launcher remain under development.
-- Broader gameplay and full-game compatibility testing remain necessary.
+- The portable native Windows backend supports Vulkan. The standard Windows
+  launcher builds OpenGL and CPU. Automated portable dependency provisioning
+  was tested separately in the standalone launcher research.
+- Broader gameplay and full-game compatibility remained unverified.
 
 ## 2026-11-26
 

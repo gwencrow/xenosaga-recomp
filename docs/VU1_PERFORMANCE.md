@@ -1,5 +1,10 @@
 # Native VU1 block validation
 
+This guide covers the native blocks integrated into the port. See the
+[region guide](VU1_REGIONS.md) for opt-in register-local regions and the
+[research collection](../research/README.md) for the separate C6 decoded
+core and x64 JIT, and the D2 whole-call experiment.
+
 The block generator specializes VU1 instruction pairs observed in locally
 collected VBL1 logs. It rejects truncated, out-of-range or mismatched VBL1
 records and keeps every issued FMAC flag entry: a budget-bounded VU1 call

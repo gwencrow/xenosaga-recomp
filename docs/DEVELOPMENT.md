@@ -1,5 +1,9 @@
 # Development guide
 
+Active development has concluded. The build and validation instructions below
+are retained for developers studying or building on the port. See the
+[project status record](PROJECT_STATUS.md) and [research collection](../research/README.md).
+
 Xenosaga Episode I Recompiled uses PS2Recomp to translate the USA release
 (`SLUS-20469`) and its five code overlays. The port applies
 `patches/ps2recomp-runtime.patch` to PS2Recomp revision `e563698`. See the
@@ -56,10 +60,10 @@ to inspect the supported arguments:
 python tools/build_from_iso.py --help
 ```
 
-The existing MSYS2 launcher and WSL2 cross-compilation workflows
-remain available. Automated portable dependency provisioning,
-clean-system installation and managed launcher integration remain
-under development.
+The MSYS2 launcher and WSL2 cross-compilation workflows remain available.
+The [launcher guide](LAUNCHER.md) describes the portable backend and the
+separate standalone installer research. End-to-end clean-system installation
+and managed launcher integration remained unfinished.
 
 Follow the [distribution policy](DISTRIBUTION.md) when handling
 dependencies, generated game files and build outputs.

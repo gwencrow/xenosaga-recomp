@@ -15,11 +15,17 @@ The OpenGL and CPU renderers remain available. Use them as references when diagn
 | Other GPUs and drivers (AMD, Intel, older NVIDIA) | untested |
 | Linux gameplay | not a target; the host test suites run on Linux with llvmpipe |
 | Native Windows build | Portable build backend validated in [PR #57](https://github.com/gwencrow/xenosaga-recomp/pull/57); requires explicitly configured tools and dependencies |
-| Standard Windows launcher | Vulkan integration remains in development; the WSL2 build workflow remains available |
+| Standard Windows launcher | Builds OpenGL and CPU. Use the native Windows or WSL2 developer workflow for Vulkan. |
 
 The Woglinde EXIT and EVS markers were visible in attended Vulkan testing after the SIF RPC stack fix.
 Character shadows in tested Vulkan scenes were free of the vertical streaking seen with OpenGL.
 Cutscene audio synchronization, frame pacing and other [known issues](../README.md#known-issues) remain open.
+
+The test history also includes attended OpenGL baseline gameplay, a native
+Windows OpenGL DMA regression check and earlier VU1 performance comparisons
+on OpenGL. The more recent Vulkan scene, driver and performance results apply
+to the Vulkan configurations tested. See the [changelog](../CHANGELOG.md)
+and [VU1 validation guide](VU1_PERFORMANCE.md) for the OpenGL results.
 
 ## Build workflows
 
@@ -33,9 +39,8 @@ Two development workflows are available:
   tools and pinned dependency source trees, without requiring MSYS2
   or WSL cross-compilation.
 
-The native backend is a developer-facing capability. Automated
-dependency provisioning and player-facing launcher integration
-remain in development.
+The native backend requires developer setup. The [launcher guide](LAUNCHER.md)
+describes the experimental standalone work and the unfinished release steps.
 
 See the [development guide](DEVELOPMENT.md#portable-native-windows-build)
 for the native backend entry point.
