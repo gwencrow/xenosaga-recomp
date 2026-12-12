@@ -101,19 +101,19 @@ a supplementary safeguard, not a release-content security boundary.
 Automated packaging and validation must enforce these requirements
 before public RecompLauncher integration is approved.
 
-## Integration milestones
+## Launcher research and release history
 
-- RL02A: Keep native production builds and qualification evidence
-  private.
-- RL02B: Provision only verified, redistributable dependencies.
-- RL02C: Require a user-provided ISO and prepare the game locally.
-- RL02D: Isolate private builds, caches, settings and saves.
-- RL03: Implement allowlisted packaging and release-content checks.
-- RL04: Validate the complete installation and distribution boundary.
-- RL05: Publish accurate ownership and ISO requirements in the
-  RecompLauncher catalog.
+RL02A integrated the portable Windows build backend. RL02B through RL02D
+explored verified dependency provisioning, local preparation from a
+user-supplied ISO, and separate storage for builds, caches and player data.
+The [launcher guide](LAUNCHER.md) describes the tested workflows and the
+source overlay.
 
-These are mandatory acceptance criteria, not optional enhancements.
+The remaining release milestones were RL03 (allowlisted packaging and
+release-content checks), RL04 (clean installation and validation of the
+distribution boundary), and RL05 (RecompLauncher catalog information on
+ownership and ISO requirements). These remained unfinished. Any downstream
+distribution must still meet the requirements above.
 
 ## Licensing
 

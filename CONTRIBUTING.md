@@ -1,10 +1,9 @@
 # Contributing
 
-Contributions are welcome, whether you write code, test gameplay, improve documentation or report bugs.
-
-## Find something to work on
-
-Browse the [issue tracker](https://github.com/gwencrow/xenosaga-recomp/issues). Look for `good first issue` or `help wanted` labels. If you plan to work on an existing issue, leave a comment describing your approach so others can coordinate with you. Discuss larger architectural changes before implementing them.
+Active development of the port has concluded. This guide records the build,
+testing and contribution practices for anyone studying or forking the source.
+See the [project status](docs/PROJECT_STATUS.md) and
+[research collection](research/README.md) for where development stopped.
 
 ## Development setup
 
@@ -17,15 +16,13 @@ You need your own legally obtained USA copy of Xenosaga Episode I (`SLUS-20469`)
 
 The runtime is based on PS2Recomp commit `e563698` with the project patch in `patches/ps2recomp-runtime.patch`. Follow the documented build process rather than committing changes to a generated runtime checkout.
 
-## Submit a change
+## Working on a fork
 
-1. Fork this repository and create a branch from its current `master`.
-2. Keep the change focused on one issue or objective.
-3. Test the change and run `git diff --check` before committing.
-4. Push the branch to your fork and open a pull request against this repository's `master`.
-5. Describe the change, link the related issue and report what you tested, including failures or tests you could not run.
-
-There is no need for direct write access. Maintainers review contributions before merging.
+Start from a known revision and keep changes focused. Run the relevant tests
+and `git diff --check`. Record the baseline, the behavior you changed, and
+any failures or tests you could not run. The
+[issue tracker](https://github.com/gwencrow/xenosaga-recomp/issues) and
+[changelog](CHANGELOG.md) retain context for earlier investigations.
 
 ## Testing
 
